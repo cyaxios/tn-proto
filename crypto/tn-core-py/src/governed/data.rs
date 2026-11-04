@@ -8,9 +8,9 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict};
 use serde_json::Value;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tn_core::governed::{
-    DataObject, OwnedAdmissionContext, PublicationReport, SourceReference, UseContext,
+    DataObject, Inclusion, OwnedAdmissionContext, PublicationReport, SourceReference, UseContext,
 };
 use tn_core::runtime::{Publication, Session};
 
@@ -406,10 +406,19 @@ impl PyData {
             default_group,
         }
     }
+    /// Borrow the object for one statement. Python code must not run under this lock.
+    fn locked(&self) -> PyResult<MutexGuard<'_, DataObject>> {
+        self.inner.try_lock().map_err(|_| {
+            GovernedError::new_err("object is busy publishing or its data lock is poisoned")
+        })
+    }
     fn read(&self) -> PyResult<DataObject> {
         self.inner.try_lock().map(|v| v.clone()).map_err(|_| {
             GovernedError::new_err("object is busy publishing or its data lock is poisoned")
         })
+    }
+    fn inclusion(&self) -> PyResult<Inclusion> {
+        self.locked()?.inclusion().map_err(to_py)
     }
     fn mutate<T>(&self, f: impl FnOnce(&mut DataObject) -> tn_core::Result<T>) -> PyResult<T> {
         let mut data = self.inner.try_lock().map_err(|_| {
@@ -526,7 +535,7 @@ impl PyData {
     fn inspect(&self) -> PyResult<PyDataState> {
         guard(|| {
             Ok(PyDataState {
-                inner: self.read()?.inspect(),
+                inner: self.locked()?.inspect(),
             })
         })
     }
@@ -538,13 +547,11 @@ impl PyData {
         group: Option<&str>,
     ) -> PyResult<Bound<'py, PyAny>> {
         guard(|| {
-            codec::to_python(
-                py,
-                &self
-                    .read()?
-                    .get(group.unwrap_or(&self.default_group), name)
-                    .map_err(to_py)?,
-            )
+            let value = self
+                .locked()?
+                .get(group.unwrap_or(&self.default_group), name)
+                .map_err(to_py)?;
+            codec::to_python(py, &value)
         })
     }
     #[pyo3(signature = (name, value, *, group=None))]
@@ -571,7 +578,7 @@ impl PyData {
         guard(|| {
             Ok(pyo3::types::PyBytes::new(
                 py,
-                self.read()?.forward().map_err(to_py)?,
+                self.locked()?.forward().map_err(to_py)?,
             ))
         })
     }
@@ -593,7 +600,7 @@ impl PyData {
     }
     #[getter]
     fn dataset_bindings(&self) -> PyResult<Vec<PyDatasetBinding>> {
-        self.read()?
+        self.locked()?
             .dataset_bindings()
             .map(|items| {
                 items
@@ -608,26 +615,26 @@ impl PyData {
     }
     #[getter]
     fn object_type(&self) -> PyResult<String> {
-        Ok(self.read()?.object_type().to_owned())
+        Ok(self.locked()?.object_type().to_owned())
     }
     #[getter]
     fn governance(&self) -> PyResult<PyGovernance> {
         Ok(PyGovernance {
-            inner: self.read()?.governance().clone(),
+            inner: self.locked()?.governance().clone(),
         })
     }
     #[getter]
     fn policies(&self) -> PyResult<Vec<PyGovernance>> {
-        policies(&self.read()?)
+        policies(&*self.locked()?)
     }
     #[getter]
     fn sources(&self) -> PyResult<Vec<PySource>> {
-        Ok(sources(&self.read()?))
+        Ok(sources(&*self.locked()?))
     }
     #[getter]
     fn history(&self) -> PyResult<Vec<PyObject>> {
         Ok(self
-            .read()?
+            .locked()?
             .history()
             .iter()
             .cloned()
@@ -636,7 +643,7 @@ impl PyData {
     }
     #[getter]
     fn snapshot(&self) -> PyResult<PyObject> {
-        self.read()?
+        self.locked()?
             .snapshot()
             .cloned()
             .map(|inner| PyObject { inner })
@@ -647,7 +654,7 @@ impl PyData {
     #[getter]
     fn hidden_groups(&self) -> PyResult<Vec<String>> {
         Ok(self
-            .read()?
+            .locked()?
             .hidden_groups()
             .into_iter()
             .map(str::to_owned)
@@ -655,15 +662,15 @@ impl PyData {
     }
     #[getter]
     fn register_error(&self) -> PyResult<Option<String>> {
-        Ok(self.read()?.register_error().map(str::to_owned))
+        Ok(self.locked()?.register_error().map(str::to_owned))
     }
     #[getter]
     fn revision(&self) -> PyResult<u64> {
-        Ok(self.read()?.revision())
+        Ok(self.locked()?.revision())
     }
     #[getter]
     fn has_unreleased_changes(&self) -> PyResult<bool> {
-        Ok(self.read()?.has_unreleased_changes())
+        Ok(self.locked()?.has_unreleased_changes())
     }
     #[getter]
     fn state(&self) -> PyResult<PyDataState> {
@@ -687,7 +694,10 @@ impl PyData {
             .call1((slf, vec![name]))
     }
     fn _get<'py>(&self, py: Python<'py>, keys: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-        guard(|| codec::to_python(py, &self.read()?.get_path(&path(keys)?).map_err(to_py)?))
+        guard(|| {
+            let value = self.locked()?.get_path(&path(keys)?).map_err(to_py)?;
+            codec::to_python(py, &value)
+        })
     }
     fn _set(&self, keys: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>) -> PyResult<()> {
         guard(|| {
@@ -852,8 +862,18 @@ impl PyData {
     }
     fn include(&self, other: &Self) -> PyResult<()> {
         guard(|| {
-            let other = other.read()?;
-            self.mutate(|data| data.include(&other))
+            let other = other.inclusion()?;
+            self.mutate(|data| data.include_all([other]))
+        })
+    }
+    /// Include several inputs with one merge over their references.
+    fn include_all(&self, others: Vec<PyRef<'_, Self>>) -> PyResult<()> {
+        guard(|| {
+            let inputs = others
+                .iter()
+                .map(|other| other.inclusion())
+                .collect::<PyResult<Vec<_>>>()?;
+            self.mutate(|data| data.include_all(inputs))
         })
     }
     #[pyo3(signature=(policy, *, decide=None))]

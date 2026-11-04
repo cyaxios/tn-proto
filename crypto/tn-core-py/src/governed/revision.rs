@@ -1,6 +1,6 @@
 //! Signed revision records and authority callbacks over the canonical Rust DAG.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
@@ -166,7 +166,7 @@ impl PyPolicyRevision {
 
 #[derive(Clone, Default)]
 struct DagState {
-    dag: PolicyDag,
+    dag: Arc<PolicyDag>,
     version: u64,
 }
 
@@ -177,8 +177,8 @@ pub(super) struct PyPolicyDag {
 }
 
 impl PyPolicyDag {
-    pub(super) fn snapshot(&self) -> PyResult<PolicyDag> {
-        Ok(self.lock()?.dag.clone())
+    pub(super) fn snapshot(&self) -> PyResult<Arc<PolicyDag>> {
+        Ok(Arc::clone(&self.lock()?.dag))
     }
 
     fn lock(&self) -> PyResult<MutexGuard<'_, DagState>> {
@@ -249,8 +249,7 @@ impl PyPolicyDag {
         guard(|| {
             let mut candidate = self.lock()?.clone();
             let mut failure = None;
-            let result = candidate
-                .dag
+            let result = Arc::make_mut(&mut candidate.dag)
                 .admit(revision.inner.clone(), |revision, parent| {
                     callback_answer(
                         authorize.call1((

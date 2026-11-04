@@ -1,6 +1,6 @@
 //! Thin Python views over canonical Rust dataset records and accepted selections.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
@@ -274,9 +274,9 @@ impl PyDatasetEdition {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct CatalogState {
-    catalog: DatasetCatalog,
+    catalog: Arc<DatasetCatalog>,
     version: u64,
 }
 
@@ -291,8 +291,8 @@ impl PyDatasetCatalog {
             .lock()
             .map_err(|_| GovernedError::new_err("dataset catalog lock poisoned"))
     }
-    pub(super) fn snapshot(&self) -> PyResult<DatasetCatalog> {
-        Ok(self.lock()?.catalog.clone())
+    pub(super) fn snapshot(&self) -> PyResult<Arc<DatasetCatalog>> {
+        Ok(Arc::clone(&self.lock()?.catalog))
     }
 }
 
@@ -325,12 +325,14 @@ impl PyDatasetCatalog {
         authorize: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         guard(|| {
-            let mut candidate = self.lock()?.clone();
+            let (accepted, version) = {
+                let state = self.lock()?;
+                (Arc::clone(&state.catalog), state.version)
+            };
             let dag = dag.snapshot()?;
             let mut failure = None;
-            let result = candidate
-                .catalog
-                .admit(edition.inner.clone(), &dag, |record| {
+            let result = accepted
+                .prepare(edition.inner.clone(), &dag, |record| {
                     authorize
                         .call1((PyDatasetEdition {
                             inner: record.clone(),
@@ -353,16 +355,16 @@ impl PyDatasetCatalog {
             if let Some(error) = failure {
                 return Err(error);
             }
-            result.map_err(to_py)?;
+            let prepared = result.map_err(to_py)?;
+            drop(accepted);
             let mut current = self.lock()?;
-            if current.version != candidate.version {
+            if current.version != version {
                 return Err(PyRuntimeError::new_err("dataset catalog changed during authority decision; evaluate its current state again"));
             }
-            candidate.version = candidate
-                .version
+            current.version = version
                 .checked_add(1)
                 .ok_or_else(|| PyRuntimeError::new_err("dataset catalog version exhausted"))?;
-            *current = candidate;
+            Arc::make_mut(&mut current.catalog).commit(prepared);
             Ok(())
         })
     }
@@ -383,8 +385,9 @@ impl PyDatasetCatalog {
     }
     fn verify_binding(&self, binding: &PyDatasetBinding, dag: &PyPolicyDag) -> PyResult<()> {
         guard(|| {
+            let dag = dag.snapshot()?;
             self.snapshot()?
-                .verify_binding(&binding.inner, &dag.snapshot()?)
+                .verify_binding(&binding.inner, &dag)
                 .map_err(to_py)
         })
     }
