@@ -11,7 +11,7 @@ Two ways in:
 `tn init` is the universal entry point for both. A ceremony lives under
 `./.tn/<project>/`.
 
-The examples here run the module form against a checkout:
+Run the examples from the SDK repository root using the module form:
 
 ```bash
 PYTHONPATH=python python -m tn.cli <command> [args]
@@ -246,7 +246,8 @@ front; put the value in a group, or pass it as a string or `Decimal`.
 ## CLI command reference
 
 Each subsection shows the `--help` synopsis, an invocation with its
-output, and the code-level equivalent where one exists.
+output, and the code-level equivalent where one exists. Paths and the
+recovery phrase in the sample output use placeholders.
 
 ### tn init
 
@@ -265,12 +266,12 @@ PYTHONPATH=python python -m tn.cli init demo --no-link --skip-confirm
 ```
 
 ```
-[tn init] Reusing identity at C:\Users\gilsa\AppData\Roaming\tn\identity.json
+[tn init] Reusing identity at <identity-directory>/identity.json
 [tn init]   DID: did:key:z6MksPsDhwFCy8Cho6xM83iE2b21oqutKef2KmBdWDAbnSQS
-[tn init] Ceremony local_813e241b created at C:\codex\tn\tn_proto_doctmp\cli_demo\.tn\demo\tn.yaml
+[tn init] Ceremony local_813e241b created at <project-directory>/.tn/demo/tn.yaml
 [tn init]   project: demo
 [tn init]   cipher: btn
-[tn init]   keystore: C:\codex\tn\tn_proto_doctmp\cli_demo\.tn\demo\keys
+[tn init]   keystore: <project-directory>/.tn/demo/keys
 ```
 
 By default `tn init <name>` backs the project up to the vault and prints a
@@ -305,12 +306,12 @@ PYTHONPATH=python python -m tn.cli wallet status .tn/demo/tn.yaml
 
 ```
 Identity: did:key:z6MksPsDhwFCy8Cho6xM83iE2b21oqutKef2KmBdWDAbnSQS
-  file:    C:\Users\gilsa\AppData\Roaming\tn\identity.json
+  file:    <identity-directory>/identity.json
   linked:  https://vault.tn-proto.org
   prefs:   default_new_ceremony_mode=local
            prefs_version=0
 Ceremony: local_813e241b
-  yaml:            C:\codex\tn\tn_proto_doctmp\cli_demo\.tn\demo\tn.yaml
+  yaml:            <project-directory>/.tn/demo/tn.yaml
   mode:            local
   cipher:          btn
   linked_vault:    (none)
@@ -417,7 +418,7 @@ PYTHONPATH=python python -m tn.cli wallet export-mnemonic --yes
   your TN identity if this machine is lost.
 ============================================================================
 
-  jump replace museum accuse dilemma engage distance nature peanut drum source lock
+  <12-word recovery phrase>
 
 ============================================================================
 ```
@@ -468,7 +469,7 @@ PYTHONPATH=python python -m tn.cli bundle \
 ```
 
 ```
-[tn bundle] wrote C:\codex\tn\tn_proto_doctmp\cli_demo\bob.tnpkg
+[tn bundle] wrote <project-directory>/bob.tnpkg
 [tn bundle]   recipient: did:key:z6MkBundleTestRecipient000000000000000000000000
 [tn bundle]   ceremony:  local_813e241b  (cipher=btn)
 [tn bundle]   groups:    ['default']
@@ -497,7 +498,7 @@ PYTHONPATH=python python -m tn.cli add_recipient default alice \
 ```
 
 ```
-[tn add_recipient] wrote C:\codex\tn\tn_proto_doctmp\cli_demo\alice.tnpkg
+[tn add_recipient] wrote <project-directory>/alice.tnpkg
 [tn add_recipient]   group:     default
 [tn add_recipient]   recipient: did:key:zLabel-alice
 ```
@@ -533,7 +534,7 @@ PYTHONPATH=python python -m tn.cli invite carol ./tn-invite-carol.zip \
 ```
 
 ```
-[tn invite] wrote C:\codex\tn\tn_proto_doctmp\cli_demo\tn-invite-carol.zip
+[tn invite] wrote <project-directory>/tn-invite-carol.zip
 [tn invite]   group:     default
 [tn invite]   recipient: did:key:zLabel-carol
 [tn invite]   leaf:      3
@@ -592,16 +593,23 @@ ceremony. Requires an existing ceremony to absorb into.
 usage: tn absorb [-h] [--yaml YAML] [--allow-self-absorb] package
 ```
 
+Continue from the SDK repository root, where the earlier `add_recipient`
+example wrote `alice.tnpkg`. Create Bob's recipient ceremony with a separate
+demo identity so it does not reuse the publisher's identity:
+
 ```bash
-# In a fresh recipient project (after `tn init bob --no-link`):
-PYTHONPATH=python python -m tn.cli absorb ../cli_demo/alice.tnpkg \
-  --yaml .tn/bob/tn.yaml
+TN_IDENTITY_DIR="$PWD/.tn/identities/bob" PYTHONPATH=python \
+  python -m tn.cli init bob --no-link --skip-confirm
+TN_IDENTITY_DIR="$PWD/.tn/identities/bob" PYTHONPATH=python \
+  python -m tn.cli absorb ./alice.tnpkg --yaml .tn/bob/tn.yaml
 ```
+
+Absorb output:
 
 ```
 [tn absorb] kind=kit_bundle accepted=1 skipped=0
 [tn absorb] WARN: overwrote 1 existing kit file(s):
-             C:\codex\tn\tn_proto_doctmp\recipient\.tn\bob\keys\default.btn.mykit
+             <recipient-directory>/.tn/bob/keys/default.btn.mykit
 [tn absorb] prior bytes preserved at <name>.previous.<UTC_TS> in the same directory.
 ```
 
@@ -609,7 +617,8 @@ PYTHONPATH=python python -m tn.cli absorb ../cli_demo/alice.tnpkg \
 itself minted (refused by default, since it would overwrite the publisher's
 own keystore with a reader-kit copy).
 
-**Code equivalent:** `tn.absorb("./alice.tnpkg")` (after `tn.init`).
+**Code equivalent:** `tn.absorb("./alice.tnpkg")`, after
+`tn.init(".tn/bob/tn.yaml")` with Bob's `TN_IDENTITY_DIR`.
 
 ### tn rotate
 
@@ -626,7 +635,7 @@ PYTHONPATH=python python -m tn.cli rotate default \
 ```
 
 ```
-[tn rotate] rotated 1 group(s); emitted 3 .tnpkg artifact(s) into C:\codex\tn\tn_proto_doctmp\cli_demo\rotated
+[tn rotate] rotated 1 group(s); emitted 3 .tnpkg artifact(s) into <project-directory>/rotated
              default: epoch=1
              -> did_key_zLabel-alice.tnpkg
              -> did_key_z6MkBundleTestRecipient000000000000000000000000.tnpkg
@@ -680,7 +689,7 @@ PYTHONPATH=python python -m tn.cli streams
 ```
 NAME  PROFILE      YAML
 ----  -----------  ----
-demo  transaction  C:\codex\tn\tn_proto_doctmp\cli_demo\.tn\demo\tn.yaml
+demo  transaction  <project-directory>/.tn/demo/tn.yaml
 ```
 
 ```bash
@@ -692,7 +701,7 @@ PYTHONPATH=python python -m tn.cli streams --format json
   {
     "name": "demo",
     "profile": "transaction",
-    "yaml_path": "C:\\codex\\tn\\tn_proto_doctmp\\cli_demo\\.tn\\demo\\tn.yaml"
+    "yaml_path": "<project-directory>/.tn/demo/tn.yaml"
   }
 ]
 ```
@@ -759,8 +768,7 @@ present); `--format json` is for programmatic use.
 
 #### tn show profiles
 
-Print the profile catalog and its encrypts / signs / chains / flush /
-sink matrix.
+Print the profile catalog and its encryption, signing, chaining, and sink matrix.
 
 ```bash
 usage: tn show profiles [-h] [--format {human,json}]
@@ -771,21 +779,21 @@ PYTHONPATH=python python -m tn.cli show profiles
 ```
 
 ```
-NAME          ENCRYPTS  SIGNS  CHAINS  FLUSH     SINK
-------------  --------  -----  ------  --------  --------------
-transaction*  yes       yes    yes     fsync     file_rotating
-audit         yes       yes    yes     buffered  file_rotating
-secure_log    yes       yes    no      buffered  file_rotating
-telemetry     yes       no     no      async     file_rotating
-stdout        yes       no     no      async     stdout
+NAME          ENCRYPTS  SIGNS  CHAINS  SINK
+------------  --------  -----  ------  --------------
+transaction*  yes       yes    yes     file_rotating
+audit         yes       yes    yes     file_rotating
+secure_log    yes       yes    no      file_rotating
+telemetry     yes       no     no      file_rotating
+stdout        yes       no     no      stdout
 
 * = catalog default (used when tn.init() is called with no profile=).
 
 transaction: Grants, revokes, payments, agent actions, security events. ...
-audit: Normal business events where reconstruction matters ...
+audit: Business events where reconstruction matters. ...
 secure_log: Sensitive application logs where signing matters more than sequence. ...
-telemetry: Fast-as-stdlib-logger profile. ...
-stdout: Dev-friendly default. ...
+telemetry: Encrypted traces, metrics, and debug events. ...
+stdout: Console output for local development, notebooks, and demos. ...
 ```
 
 ### tn seal
@@ -904,7 +912,7 @@ PYTHONPATH=python python -m tn.cli compile \
 ```
 
 ```json
-{"ok": true, "out": "C:\\codex\\tn\\tn_proto_doctmp\\cli_demo\\compiled.tnpkg", "kits": ["default.btn.mykit"], "kind": "readers-only", "label": null}
+{"ok": true, "out": "<project-directory>/compiled.tnpkg", "kits": ["default.btn.mykit"], "kind": "readers-only", "label": null}
 ```
 
 `--kit` is repeatable (default: every group). `--label` is persisted into

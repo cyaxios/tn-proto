@@ -11,8 +11,6 @@ import os
 from pathlib import Path
 
 CANDIDATE_ENV_PATHS = [
-    Path("C:/codex/content_platform/.env"),
-    Path("/mnt/c/codex/content_platform/.env"),
     Path(__file__).resolve().parents[4] / ".env",
 ]
 
