@@ -20,7 +20,7 @@ def session():
 
 
 def source(session, sale_id="sale-1", amount=10):
-    return session.create_obj(
+    return session.create(
         {"sale_id": sale_id, "amount": amount},
         session.policy("finance.sale"),
         object_type="finance.sale",
@@ -41,7 +41,7 @@ def test_committed_reply_is_reused_after_service_restart(session, tmp_path):
     with service(session, path) as restarted:
         assert restarted.apply(request) == reply
         assert restarted.db.execute("SELECT wire FROM outbox").fetchone()[0] == reply
-    received = session.receive(reply, purpose="inspect", decide=lambda c: True)
+    received = session.receive(reply, use=tn.UseContext("tests", "inspect", "inspect"), decide=lambda c: True)
     assert received.data == {"sale_id": "sale-1", "credited": 10}
     assert received.governance.sources[0].references(request)
 

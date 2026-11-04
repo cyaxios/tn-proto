@@ -110,9 +110,11 @@ impl Governance {
         self.fields.get("policy_revision").and_then(Value::as_str)
     }
 
-    /// Compare authority, policy reference, selected revision, and all five
-    /// effective rules. Carried extensions such as source lineage are ignored.
-    /// Applications evaluate source context and any attached policies separately.
+    /// The five-rule matcher: authority, policy reference, selected revision, and
+    /// the five effective rules. It is not complete-contract equality: machine rules,
+    /// source lineage, and other carried fields are ignored. Applications evaluate
+    /// source context and any attached policies separately; dataset verification
+    /// compares complete normalized contracts.
     pub fn matches_contract(&self, expected: &Governance) -> bool {
         self.governed_by == expected.governed_by
             && self.policy_ref() == expected.policy_ref()
@@ -132,9 +134,6 @@ impl Governance {
         self.fields.get(name)
     }
 
-    pub(super) fn marker(&self) -> Value {
-        json!({"governed_by": self.governed_by, "policy": self.policy_ref()})
-    }
 }
 
 pub(super) fn string_field<'a>(fields: &'a Map<String, Value>, name: &str) -> Result<&'a str> {

@@ -1,6 +1,7 @@
 //! PyO3 governed objects and independent, instance-owned sessions.
 
 mod codec;
+mod contexts;
 mod providers;
 mod data;
 mod dataset;
@@ -10,6 +11,7 @@ mod reader;
 mod revision;
 mod session;
 mod use_context;
+mod workflow;
 
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyOSError, PyValueError};

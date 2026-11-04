@@ -34,12 +34,13 @@ def aggregate(
 
     # The application has approved this exact contract for this operation.
     view = reader.governance(source)
-    admitted = view.authorize(
-        "aggregate",
-        lambda contract, operation: (
-            operation == "aggregate"
-            and contract.governed_by == trusted_writer
-            and contract.policy_ref == approved_policy
+    admitted = view.accept(
+        use=tn.UseContext("research", "aggregate_reporting", "aggregate"),
+        groups=["observations"],
+        decide=lambda context: (
+            context.operation == "aggregate"
+            and context.governance.governed_by == trusted_writer
+            and context.governance.policy_ref == approved_policy
         ),
     )
     opened = reader.open(admitted, ["observations"])

@@ -240,20 +240,21 @@ impl<'a> Session<'a> {
     pub fn receive(&self, source: &impl Publication, purpose: &str) -> Result<DataObject> {
         self.receive_selected(source, purpose, None)
     }
-    /// Receive with an exact dataset edition selected for this application request.
-    pub fn receive_selected(
+    /// Receive with exact dataset editions selected for this application request,
+    /// each verified against the object it pins.
+    pub fn receive_selected<'s>(
         &self,
         source: &impl Publication,
         purpose: &str,
-        selection: Option<&DatasetSelection>,
+        selections: impl IntoIterator<Item = &'s DatasetSelection>,
     ) -> Result<DataObject> {
         let publication = source.publication()?;
         let route = self.receive_route(purpose, publication.object_type())?;
         self.objects.receive_for(
-            publication.wire(),
+            publication,
             &route.use_context,
             &route.groups,
-            selection,
+            selections,
             |context| (route.decide)(context),
         )
     }
@@ -395,19 +396,19 @@ impl Workflow<'_> {
     pub fn receive(&self, source: &impl Publication) -> Result<DataObject> {
         self.receive_selected(source, None)
     }
-    /// Receive a publication with a request-specific dataset selection.
-    pub fn receive_selected(
+    /// Receive a publication with request-specific dataset selections.
+    pub fn receive_selected<'s>(
         &self,
         source: &impl Publication,
-        selection: Option<&DatasetSelection>,
+        selections: impl IntoIterator<Item = &'s DatasetSelection>,
     ) -> Result<DataObject> {
         let publication = source.publication()?;
         let route = self.route(publication.object_type())?;
         self.objects.receive_for(
-            publication.wire(),
+            publication,
             &route.use_context,
             &route.groups,
-            selection,
+            selections,
             |ctx| (route.decide)(ctx),
         )
     }

@@ -1,7 +1,9 @@
 #![cfg(feature = "fs")]
 
 use serde_json::json;
-use tn_core::governed::{DatasetCatalog, Governance, LineageVerifier, PolicyDag, UseContext};
+use tn_core::governed::{
+    DatasetCatalog, Governance, GovernedDraft, LineageVerifier, PolicyDag, UseContext,
+};
 use tn_core::runtime::Objects;
 
 const POLICY: &str = "## finance.input\n### instruction\nCalculate the aggregate.\n### use_for\nPortfolio analysis.\n### do_not_use_for\nIndividual disclosure.\n### consequences\nReview.\n### on_violation_or_error\nRefuse.\n";
@@ -177,8 +179,9 @@ fn lineage_follows_exact_parents_and_rejects_contract_loss_and_wrong_resolution(
     .unwrap();
     let lost_contract = session
         .seal(
-            opened
-                .derive_under("finance.result", changed)
+            GovernedDraft::new("finance.result", changed)
+                .unwrap()
+                .with_source_lineage(&[opened.source_reference().unwrap()])
                 .unwrap()
                 .group("finance", json!({"total":12}))
                 .unwrap(),

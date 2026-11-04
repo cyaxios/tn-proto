@@ -21,7 +21,7 @@ Refuse release.
 def run():
     with Session(POLICY, groups=["finance"], policy_id="portfolio.md") as session:
         policy = session.policy("finance.account")
-        account = session.create_obj(
+        account = session.create(
             {"rows": [{"quantity": 2, "unit_price": 1200}, {"quantity": 3, "unit_price": 500}]},
             policy, object_type="finance.account", group="finance",
         )

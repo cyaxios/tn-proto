@@ -8,10 +8,13 @@ _MISSING = object()
 
 
 def _slice_parts(key):
+    """Slice bounds as machine integers; the native operation owns every index rule."""
     def bound(value):
         return None if value is None else max(-maxsize - 1, min(maxsize, integer_index(value)))
 
     step = 1 if key.step is None else bound(key.step)
+    # The native operation refuses a zero step too; refusing here first keeps a lazy
+    # right-hand side from being consumed by a slice that can never apply.
     if step == 0:
         raise ValueError("slice step cannot be zero")
     return bound(key.start), bound(key.stop), step
@@ -107,7 +110,12 @@ class _ListView(_View, MutableSequence):
 
     def __getitem__(self, key):
         if isinstance(key, slice):
-            return [self[i] for i in range(*key.indices(len(self)))]
+            # One copy of the list; nested containers stay live views, as list slicing shares them.
+            items = self.copy()
+            return [
+                view(self._owner, (*self._path, i)) if isinstance(items[i], (dict, list)) else items[i]
+                for i in range(*key.indices(len(items)))
+            ]
         return view(self._owner, (*self._path, self._index(key)))
 
     def __setitem__(self, key, value):

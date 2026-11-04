@@ -7,7 +7,11 @@ from governance import POLICY
 
 def opened_metadata(session, publication, group):
     view = session.governance(publication)
-    accepted = view.authorize("catalog-administration", lambda contract, operation: publication.writer == session.did and contract.governed_by == session.did)
+    accepted = view.accept(
+        use=g.UseContext("catalog", "administration", "inspect"),
+        groups=[group],
+        decide=lambda context: publication.writer == session.did and context.governance.governed_by == session.did,
+    )
     return session.open(accepted, [group])
 
 

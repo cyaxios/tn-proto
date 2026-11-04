@@ -34,19 +34,9 @@ struct LiveGovernance {
 }
 impl LiveGovernance {
     fn check(&self) -> tn_core::Result<()> {
-        let state =
-            self.session.get().and_then(Weak::upgrade).ok_or_else(|| {
-                tn_core::Error::InvalidConfig("provider session is closed".into())
-            })?;
-        let active = state
-            .lock()
-            .map_err(|_| tn_core::Error::InvalidConfig("session lock poisoned".into()))?;
-        if active.is_none() {
-            return Err(tn_core::Error::InvalidConfig(
-                "provider session is closed".into(),
-            ));
-        }
-        Ok(())
+        let closed = || tn_core::Error::InvalidConfig("provider session is closed".into());
+        let state = self.session.get().ok_or_else(closed)?;
+        super::session::ensure_live(state).map_err(|_| closed())
     }
 }
 impl GovernanceProvider for LiveGovernance {

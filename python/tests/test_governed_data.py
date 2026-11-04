@@ -7,6 +7,9 @@ from threading import Event
 import pytest
 import tn
 
+AGGREGATE = tn.UseContext("tests", "aggregate", "aggregate")
+INSPECT = tn.UseContext("tests", "inspect", "inspect")
+
 POLICY = """---
 version: 1
 schema: tn-agents-policy@v1
@@ -32,7 +35,7 @@ def session():
 
 
 def create(session, fields=None):
-    return session.create_obj(
+    return session.create(
         fields or {"amount": 40, "rows": [{"cost": 2}, {"cost": 3}]},
         session.policy("finance.account"),
         object_type="finance.account",
@@ -40,7 +43,7 @@ def create(session, fields=None):
 
 
 def release(obj, **kwargs):
-    return obj.release(to="analysis", purpose="aggregate", decide=lambda context: True, **kwargs)
+    return obj.release(to="analysis", use=AGGREGATE, decide=lambda context: True, **kwargs)
 
 
 def test_live_nested_mutation_preserves_contract_and_exact_versions(session):
@@ -59,7 +62,7 @@ def test_live_nested_mutation_preserves_contract_and_exact_versions(session):
     assert obj.snapshot.wire == sealed.wire
     assert [item.wire for item in obj.history] == [initial.wire, sealed.wire]
     assert obj.policies[0].matches_contract(session.policy("finance.account"))
-    received = session.receive(sealed, purpose="aggregate", decide=lambda c: True)
+    received = session.receive(sealed, use=AGGREGATE, decide=lambda c: True)
     assert received.data == obj.data
     assert received.governance.sources[0].references(initial)
     assert session.verify(bytes(initial)).wire == initial.wire
@@ -82,11 +85,11 @@ def test_admission_gets_verified_source_contract_and_requested_operation(session
             and context.sources[0].references(obj.history[0])
         )
 
-    result = session.receive(bytes(sealed), purpose="aggregate", decide=admit)
+    result = session.receive(bytes(sealed), use=AGGREGATE, decide=admit)
     assert result.data["amount"] == 40
     assert len(seen) == 1
     with pytest.raises(tn.governed.UseDenied):
-        session.receive(sealed, purpose="aggregate", decide=lambda c: c.writer != session.did)
+        session.receive(sealed, use=AGGREGATE, decide=lambda c: c.writer != session.did)
     with pytest.raises(AttributeError):
         seen[0].operation = "other"
 
@@ -111,7 +114,7 @@ def test_attachment_checks_authority_and_retains_all_contracts(session):
     obj.data["amount"] = 5
     assert len(obj.policies) == 2
     result = session.receive(
-        release(obj), purpose="aggregate", decide=lambda c: len(c.policies) == 2
+        release(obj), use=AGGREGATE, decide=lambda c: len(c.policies) == 2
     )
     assert len(result.policies) == 2
     assert result.policies[1].matches_contract(additional)
@@ -151,7 +154,7 @@ def test_release_decision_sees_detached_current_state_and_preserves_denied_work(
         return False
 
     with pytest.raises(tn.governed.UseDenied):
-        obj.release(to="analysis", purpose="aggregate", decide=refuse)
+        obj.release(to="analysis", use=AGGREGATE, decide=refuse)
     assert obj.data["amount"] == 40
     assert obj.snapshot.wire == original
     assert obj.revision == revision
@@ -163,10 +166,10 @@ def test_strict_boolean_decisions_and_original_callback_errors(session, operatio
 
     def run(callback):
         if operation == "receive":
-            return session.receive(obj.snapshot, purpose="aggregate", decide=callback)
+            return session.receive(obj.snapshot, use=AGGREGATE, decide=callback)
         if operation == "attach":
             return obj.attach(obj.governance, decide=callback)
-        return obj.release(to="analysis", purpose="aggregate", decide=callback)
+        return obj.release(to="analysis", use=AGGREGATE, decide=callback)
 
     for value in (None, 1, "yes", [], {}):
         with pytest.raises(TypeError, match="bool"):
@@ -194,7 +197,7 @@ def test_callback_mutation_requires_new_decision(session, operation):
         if operation == "attach":
             obj.attach(obj.governance, decide=mutate)
         else:
-            obj.release(to="analysis", purpose="aggregate", decide=mutate)
+            obj.release(to="analysis", use=AGGREGATE, decide=mutate)
     assert obj.data["amount"] == 99
     assert len(obj.history) == 1
 
@@ -209,7 +212,7 @@ def test_concurrent_mutation_during_callback_never_releases_stale_approval(sessi
         return True
 
     with ThreadPoolExecutor(max_workers=1) as pool:
-        pending = pool.submit(obj.release, to="analysis", purpose="aggregate", decide=decide)
+        pending = pool.submit(obj.release, to="analysis", use=AGGREGATE, decide=decide)
         assert evaluating.wait(10)
         obj.data["amount"] = 71
         mutated.set()
@@ -223,7 +226,7 @@ def test_bound_session_closure_and_other_session_independence(session):
     with tn.Session(POLICY) as other:
         independent = create(other)
         with pytest.raises(tn.governed.NotEntitled):
-            other.receive(obj.snapshot, purpose="aggregate", decide=lambda c: True)
+            other.receive(obj.snapshot, use=AGGREGATE, decide=lambda c: True)
         session.close()
         obj.data["amount"] = 8
         with pytest.raises(tn.governed.SessionClosed):
@@ -242,7 +245,7 @@ def test_callback_cannot_close_then_release(session):
         return True
 
     with pytest.raises(tn.governed.SessionClosed):
-        obj.release(to="analysis", purpose="aggregate", decide=close)
+        obj.release(to="analysis", use=AGGREGATE, decide=close)
     assert len(obj.history) == 1
 
 
@@ -252,17 +255,19 @@ def test_selected_data_keeps_unopened_ciphertext(session):
         .group("default", {"amount": 8})
         .group("secret", {"name": "Alice"})
     )
-    obj = session.receive(source, purpose="aggregate", groups=["default"], decide=lambda c: True)
+    obj = session.receive(source, use=AGGREGATE, groups=["default"], decide=lambda c: True)
     assert obj.hidden_groups == ["secret"]
     obj.data["amount"] = 16
     result = release(obj)
     all_data = session.receive(
-        result, purpose="inspect", groups=["default", "secret"], decide=lambda c: True
+        result, use=INSPECT, groups=["default", "secret"], decide=lambda c: True
     )
     assert all_data.groups["secret"]["name"] == "Alice"
     assert all_data.data["amount"] == 16
-    old, new = source.envelope, result.envelope
-    assert old["tn_aad"] == new["tn_aad"]
+    # The unopened group is never copied: its whole source travels, still bound to its governance.
+    assert [carried.id for carried in result.carried] == [source.id]
+    assert result.carried[0].envelope["secret"] == source.envelope["secret"]
+    assert "secret" not in result.group_names
 
 
 def test_publication_preflight_reports_all_groups(session):

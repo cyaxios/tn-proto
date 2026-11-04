@@ -33,7 +33,9 @@ def downstream_use():
 
 
 def open_metadata(session, obj, group):
-    admitted = session.governance(obj).authorize("inspect_metadata", lambda *_: True)
+    admitted = session.governance(obj).accept(
+        use=g.UseContext("tests", "metadata", "inspect_metadata"), groups=[group], decide=lambda _: True
+    )
     return session.open(admitted, [group])
 
 
@@ -250,6 +252,6 @@ def test_configured_receipt_keeps_exact_dataset_selection(workflow, bound):
         receive_selected(source, other_selection)
     assert len(calls) == 1
     policy = dag.select(entries[0][0].id, "market.prices", lambda _: True)
-    created = session.create_obj({"last_price": 42}, policy, group="finance")
+    created = session.create({"last_price": 42}, policy, group="finance")
     assert created.object_type == "market.prices"
     assert created.governance.revision_id == policy.revision_id

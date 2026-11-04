@@ -11,7 +11,8 @@ use crate::{DeviceKey, Error, Result};
 use super::material::Material;
 use super::{GroupState, ObjectRegisters, Runtime};
 use crate::governed::{
-    AdmissionContext, AttachmentContext, DataObject, DatasetSelection, ReleaseContext, UseContext,
+    AdmissionContext, AttachmentContext, DataObject, DatasetSelection, Incoming, ReleaseContext,
+    UseContext,
 };
 
 enum Identity<'a> {
@@ -226,9 +227,9 @@ impl Objects<'_> {
     }
     /// Legacy operation-only receipt into a mutable governed object. Use
     /// [`Self::receive_for`] for complete use and selected-group admission.
-    pub fn receive<I, S, F>(
+    pub fn receive<'a, I, S, F>(
         &self,
-        wire: &str,
+        source: impl Into<Incoming<'a>>,
         operation: &str,
         groups: I,
         decide: F,
@@ -238,24 +239,43 @@ impl Objects<'_> {
         S: AsRef<str>,
         F: FnOnce(&AdmissionContext<'_>) -> Result<bool>,
     {
-        self.reader()?.receive(wire, operation, groups, decide)
+        self.reader()?.receive(source, operation, groups, decide)
     }
-    /// Admit a complete use and optional exact edition before opening selected data.
-    pub fn receive_for<I, S, F>(
+    /// Admit a complete use and any exact editions before opening selected data.
+    /// Groups the source carries open from their holders; see [`GovernedReader::receive_for`].
+    pub fn receive_for<'a, 's, I, S, F>(
         &self,
-        wire: &str,
+        source: impl Into<Incoming<'a>>,
         use_context: &UseContext,
         groups: I,
-        selection: Option<&DatasetSelection>,
+        selections: impl IntoIterator<Item = &'s DatasetSelection>,
         decide: F,
     ) -> Result<DataObject>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
-        F: FnOnce(&AdmissionContext<'_>) -> Result<bool>,
+        F: FnMut(&AdmissionContext<'_>) -> Result<bool>,
     {
         self.reader()?
-            .receive_for(wire, use_context, groups, selection, decide)
+            .receive_for(source, use_context, groups, selections, decide)
+    }
+    /// Decide a strict receipt without opening anything; returns the policies the
+    /// received working copy would hold. See [`GovernedReader::admit_for`].
+    pub fn admit_for<'a, 's, I, S, F>(
+        &self,
+        source: impl Into<Incoming<'a>>,
+        use_context: &UseContext,
+        groups: I,
+        selections: impl IntoIterator<Item = &'s DatasetSelection>,
+        decide: F,
+    ) -> Result<Vec<Governance>>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+        F: FnMut(&AdmissionContext<'_>) -> Result<bool>,
+    {
+        self.reader()?
+            .admit_for(source, use_context, groups, selections, decide)
     }
     /// Add an authority-approved policy while retaining the existing policy set.
     pub fn attach<F>(&self, data: &mut DataObject, policy: Governance, decide: F) -> Result<()>
@@ -436,7 +456,9 @@ impl Objects<'_> {
                 let state = group
                     .read()
                     .map_err(|_| Error::InvalidConfig("group state lock poisoned".into()))?;
-                reader = reader.with_group(name, Arc::clone(&state.cipher))?;
+                reader = reader
+                    .with_group(name, Arc::clone(&state.cipher))?
+                    .with_group_index(name, state.hmac_template.clone())?;
             }
         }
         Ok(reader)

@@ -38,7 +38,7 @@ def main():
             with tn.Session(POLICY) as source, tn.Session(POLICY) as other:
                 assert source.did != other.did
                 use = tn.UseContext("analytics", "aggregate_research", "calculate")
-                data = source.create_obj({"amount": 42}, source.policy("research.sample"),
+                data = source.create({"amount": 42}, source.policy("research.sample"),
                                          object_type="research.sample")
                 original = data.snapshot
                 try:

@@ -6,6 +6,9 @@ from threading import Event
 import pytest
 import tn
 
+INSPECT = tn.UseContext("tests", "policy", "inspect")
+AGGREGATE = tn.UseContext("tests", "research", "aggregate")
+
 POLICY = """---
 version: 1
 schema: tn-agents-policy@v1
@@ -39,10 +42,11 @@ def draft(session, *, policy=POLICY, authority=None, scope="research"):
 def opened_revision(session, revision_draft):
     source = session.seal(revision_draft.into_draft(session.policy("research.sample")))
     received = tn.GovernedObject.parse(bytes(source))
-    admitted = session.governance(received).authorize(
-        "policy.inspect",
-        lambda contract, operation: (
-            contract.governed_by == session.did and operation == "policy.inspect"
+    admitted = session.governance(received).accept(
+        use=INSPECT,
+        groups=["policy_revision"],
+        decide=lambda context: (
+            context.governance.governed_by == session.did and context.operation == "inspect"
         ),
     )
     return session.open(admitted, ["policy_revision"])
@@ -73,7 +77,7 @@ def test_signed_revision_round_trip_binds_normalized_policy_and_source(session):
     assert "document" not in root.object.envelope["policy_revision"]
     assert "Create an aggregate report café" not in root.object.wire
     reopened = session.open(
-        session.governance(root.object).authorize("policy.inspect", lambda c, op: True),
+        session.governance(root.object).accept(use=INSPECT, groups=["policy_revision"], decide=lambda c: True),
         ["policy_revision"],
     )
     assert tn.governed.PolicyRevision.from_opened(reopened).object.wire == root.object.wire
@@ -155,7 +159,7 @@ def test_selected_revision_survives_signed_object_and_derivation(session):
     source = session.seal(
         tn.GovernedDraft("research.sample", selected).group("observations", {"amount": 4})
     )
-    admitted = session.governance(source).authorize("aggregate", lambda c, op: True)
+    admitted = session.governance(source).accept(use=AGGREGATE, groups=["observations"], decide=lambda c: True)
     opened = session.open(admitted, ["observations"])
     assert dag.resolve(opened.governance, "research").id == root.id
     with tn.Session(POLICY, groups=["observations"]) as other:
@@ -298,12 +302,15 @@ def test_concurrent_dag_admission_retains_winner_and_rejects_stale_callback(sess
 
 def test_revision_decoder_requires_admitted_revision_group_and_signed_integrity(session):
     root = revision(session)
-    admitted = session.governance(root.object).authorize("policy.inspect", lambda c, op: True)
+    admitted = session.governance(root.object).accept(
+        use=INSPECT, groups=["policy_revision"], decide=lambda c: True
+    )
     with pytest.raises(ValueError, match="policy_revision"):
         tn.governed.PolicyRevision.from_opened(session.open(admitted, []))
     ordinary = session.seal(session.draft("research.sample").group("observations", {"amount": 4}))
     opened = session.open(
-        session.governance(ordinary).authorize("aggregate", lambda c, op: True), ["observations"]
+        session.governance(ordinary).accept(use=AGGREGATE, groups=["observations"], decide=lambda c: True),
+        ["observations"],
     )
     with pytest.raises(ValueError, match="tn.policy.revision"):
         tn.governed.PolicyRevision.from_opened(opened)

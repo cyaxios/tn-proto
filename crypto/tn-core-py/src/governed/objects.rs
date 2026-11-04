@@ -184,6 +184,26 @@ impl PyObject {
     fn envelope<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         guard(|| codec::to_python(py, &Value::Object(self.inner.envelope().clone())))
     }
+    /// Whether the labels are validated binding labels; decryption proves the binding.
+    #[getter]
+    fn bound(&self) -> bool {
+        self.inner.bound()
+    }
+    /// Whole input objects carried because their groups were not opened.
+    #[getter]
+    fn carried(&self) -> Vec<PyObject> {
+        self.inner
+            .carried()
+            .iter()
+            .cloned()
+            .map(|inner| PyObject { inner })
+            .collect()
+    }
+    /// The group every data group is bound to, when the object has a manifest.
+    #[getter]
+    fn manifest_group(&self) -> Option<&str> {
+        self.inner.manifest_group()
+    }
     fn __str__(&self) -> &str {
         self.inner.wire()
     }

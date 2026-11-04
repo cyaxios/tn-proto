@@ -1,7 +1,7 @@
 """The Python resolver feeds retained objects to the Rust lineage verifier."""
 
 import pytest
-from tn import Session, DatasetCatalog, PolicyDag, LineageVerifier
+from tn import Session, DatasetCatalog, PolicyDag, LineageVerifier, UseContext
 
 POLICY = """## data
 ### instruction
@@ -19,9 +19,9 @@ Refuse.
 
 def test_native_lineage_result_and_original_resolver_exception():
     with Session(POLICY) as session:
-        data = session.create_obj({"total": 12}, session.policy("data"), object_type="data")
+        data = session.create({"total": 12}, session.policy("data"), object_type="data")
         parent = data.snapshot
-        output = data.release(to="analytics", purpose="analysis", decide=lambda _: True)
+        output = data.release(to="analytics", use=UseContext("tests", "analysis", "analysis"), decide=lambda _: True)
         view = session.governance(output)
         seen = []
 

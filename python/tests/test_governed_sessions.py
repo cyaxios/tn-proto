@@ -41,14 +41,21 @@ def test_sessions_own_independent_native_contexts(tmp_path, monkeypatch):
     assert '"Alice"' not in source.wire
     assert source.envelope["signature"]
     aad = json.loads(source.envelope["tn_aad"])
-    assert aad["observations"] == aad["identities"] == aad["tn.agents"]
+    # Bound labels name one governance and binding; each also names its own group.
+    shared = {key: aad["tn.agents"][key] for key in ("binding", "binding_id", "governed_by", "policy")}
+    for group in ("observations", "identities", "tn.agents"):
+        assert {key: aad[group][key] for key in shared} == shared
+        assert aad[group]["group"] == group
     with pytest.raises(tn.governed.NotEntitled):
         bob.governance(source)
     reader = alice.reader(groups=["tn.agents", "observations"])
     view = reader.governance(source)
-    admitted = view.authorize(
-        "aggregate",
-        lambda contract, operation: operation == "aggregate" and contract.governed_by == alice.did,
+    admitted = view.accept(
+        use=USE,
+        groups=["observations", "identities"],
+        decide=lambda context: (
+            context.operation == "aggregate" and context.governance.governed_by == alice.did
+        ),
     )
     with pytest.raises(tn.governed.NotEntitled):
         reader.open(admitted, ["identities"])
@@ -79,8 +86,11 @@ def make_object(session, fields=None):
     return session.seal(session.draft("research.sample").group("default", fields or {"amount": 42}))
 
 
+USE = tn.UseContext("tests", "research", "aggregate")
+
+
 def admit(session, source):
-    return session.governance(source).authorize("aggregate", lambda policy, operation: True)
+    return session.governance(source).accept(use=USE, groups=["default"], decide=lambda context: True)
 
 
 def test_native_types_require_admission_and_propagate_callback_decisions():
@@ -91,17 +101,17 @@ def test_native_types_require_admission_and_propagate_callback_decisions():
         source = make_object(session)
         view = session.governance(source)
         with pytest.raises(tn.governed.UseDenied):
-            view.authorize("aggregate", lambda policy, operation: False)
+            view.accept(use=USE, groups=["default"], decide=lambda context: False)
         for result in [None, 1, "yes", [], {}]:
             with pytest.raises(TypeError, match="bool"):
-                view.authorize("aggregate", lambda policy, operation: result)
+                view.accept(use=USE, groups=["default"], decide=lambda context: result)
         failure = RuntimeError("policy service unavailable")
 
-        def failed_decision(policy, operation):
+        def failed_decision(context):
             raise failure
 
         with pytest.raises(RuntimeError) as caught:
-            view.authorize("aggregate", failed_decision)
+            view.accept(use=USE, groups=["default"], decide=failed_decision)
         assert caught.value is failure
         with pytest.raises(TypeError):
             session.open(source, ["default"])
@@ -111,7 +121,7 @@ def test_native_types_require_admission_and_propagate_callback_decisions():
             session.reader(groups=["default", "default"])
         with pytest.raises(TypeError):
             session.reader(groups="default")
-        admitted = view.authorize("aggregate", lambda policy, operation: True)
+        admitted = view.accept(use=USE, groups=["default"], decide=lambda context: True)
         assert session.open(admitted, ["default"]).groups == {"default": {"amount": 42}}
 
 
@@ -222,16 +232,27 @@ def test_explicit_output_policy_keeps_the_source_contract_in_lineage():
             POLICY.replace("version: 1", "version: 2"), policy_id="output.md"
         ) as output_session:
             source = make_object(source_session)
-            opened = source_session.open(admit(source_session, source), ["default"])
+            use = tn.UseContext("tests", "research", "aggregate")
+            received = source_session.receive(
+                source, use=use, groups=["default"], decide=lambda context: True
+            )
             output_policy = output_session.policy("research.sample")
-            result = output_session.seal(
-                opened.derive_under("report.released", output_policy).group(
-                    "default", {"total": 42}
-                )
+            # A successor under another contract is a working copy, which keeps the source's.
+            successor = output_session.create(
+                {"total": 42}, output_policy, object_type="report.released"
+            )
+            successor.include(received)
+            result = output_session.release(
+                successor, use=use, to="report", decide=lambda context: True
             )
             policy = output_session.governance(result).governance
+            source_policy = source_session.governance(source).governance
             assert policy.policy_ref == output_policy.policy_ref
-            assert policy.fields["source_lineage"][0]["policy"] == opened.governance.policy_ref
+            lineage = [source["policy"] for source in policy.fields["source_lineage"]]
+            assert source_policy.policy_ref in lineage, "the received source stays a causal input"
+            assert source_policy.policy_ref in [
+                attached["fields"]["policy"] for attached in policy.fields["attached_policies"]
+            ]
             explicit = tn.Governance.from_markdown(
                 output_session.did, POLICY, "explicit.md", "research.sample"
             )
@@ -364,12 +385,12 @@ def test_authorization_callback_can_close_its_session_from_another_thread():
     source = make_object(session)
     reader = session.reader(groups=["tn.agents", "default"])
 
-    def decide(policy, operation):
+    def decide(context):
         with ThreadPoolExecutor(max_workers=1) as pool:
             pool.submit(session.close).result(timeout=5)
         return True
 
-    admitted = reader.governance(source).authorize("aggregate", decide)
+    admitted = reader.governance(source).accept(use=USE, groups=["default"], decide=decide)
     assert session.closed
     assert reader.open(admitted, ["default"]).groups["default"]["amount"] == 42
     with pytest.raises(tn.governed.SessionClosed):

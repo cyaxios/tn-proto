@@ -4,11 +4,11 @@ Governed workflow:
     Session(policy, groups=[...])  # independent in-memory identity and groups
     Session.from_config(path)     # load existing identity, policy, and keys
     session.create(fields, policy) # create signed governed data
-    session.unseal(source, ...)    # verify, admit use, and open selected groups
+    session.receive(source, ...)   # verify, admit use, and open selected groups
     data.get(name) / data.set(...) # inspect and change business values
     data.include(other)            # retain contributing contracts and sources
     data.attach(policy, ...)       # add an authorized contract
-    data.seal(...)                 # check release and sign the result
+    data.release(...)              # check release and sign the result
     publication.forward()         # transport the exact signed bytes
 
 Several Session instances can operate and close independently. Native immutable

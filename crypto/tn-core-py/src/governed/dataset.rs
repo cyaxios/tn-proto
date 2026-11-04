@@ -274,25 +274,19 @@ impl PyDatasetEdition {
     }
 }
 
-#[derive(Default)]
-struct CatalogState {
-    catalog: Arc<DatasetCatalog>,
-    version: u64,
-}
-
 #[pyclass(frozen, module = "tn.governed", name = "DatasetCatalog")]
 pub(super) struct PyDatasetCatalog {
-    state: Mutex<CatalogState>,
+    state: Mutex<Arc<DatasetCatalog>>,
 }
 
 impl PyDatasetCatalog {
-    fn lock(&self) -> PyResult<MutexGuard<'_, CatalogState>> {
+    fn lock(&self) -> PyResult<MutexGuard<'_, Arc<DatasetCatalog>>> {
         self.state
             .lock()
             .map_err(|_| GovernedError::new_err("dataset catalog lock poisoned"))
     }
     pub(super) fn snapshot(&self) -> PyResult<Arc<DatasetCatalog>> {
-        Ok(Arc::clone(&self.lock()?.catalog))
+        Ok(Arc::clone(&*self.lock()?))
     }
 }
 
@@ -301,17 +295,16 @@ impl PyDatasetCatalog {
     #[new]
     fn new() -> Self {
         Self {
-            state: Mutex::new(CatalogState::default()),
+            state: Mutex::new(Arc::default()),
         }
     }
     fn __len__(&self) -> PyResult<usize> {
-        guard(|| Ok(self.lock()?.catalog.len()))
+        guard(|| Ok(self.lock()?.len()))
     }
     fn get(&self, record_id: &str) -> PyResult<Option<PyDatasetEdition>> {
         guard(|| {
             Ok(self
                 .lock()?
-                .catalog
                 .get(record_id)
                 .cloned()
                 .map(|inner| PyDatasetEdition { inner }))
@@ -325,10 +318,7 @@ impl PyDatasetCatalog {
         authorize: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         guard(|| {
-            let (accepted, version) = {
-                let state = self.lock()?;
-                (Arc::clone(&state.catalog), state.version)
-            };
+            let accepted = Arc::clone(&*self.lock()?);
             let dag = dag.snapshot()?;
             let mut failure = None;
             let result = accepted
@@ -357,15 +347,10 @@ impl PyDatasetCatalog {
             }
             let prepared = result.map_err(to_py)?;
             drop(accepted);
-            let mut current = self.lock()?;
-            if current.version != version {
-                return Err(PyRuntimeError::new_err("dataset catalog changed during authority decision; evaluate its current state again"));
-            }
-            current.version = version
-                .checked_add(1)
-                .ok_or_else(|| PyRuntimeError::new_err("dataset catalog version exhausted"))?;
-            Arc::make_mut(&mut current.catalog).commit(prepared);
-            Ok(())
+            // The native commit refuses a preparation made before a concurrent commit.
+            Arc::make_mut(&mut *self.lock()?).commit(prepared).map_err(|_| {
+                PyRuntimeError::new_err("dataset catalog changed during authority decision; evaluate its current state again")
+            })
         })
     }
     fn select(
@@ -377,7 +362,6 @@ impl PyDatasetCatalog {
     ) -> PyResult<PyDatasetSelection> {
         guard(|| {
             self.lock()?
-                .catalog
                 .select(dataset, edition, record_id, &use_context.inner)
                 .map(|inner| PyDatasetSelection { inner })
                 .map_err(to_py)

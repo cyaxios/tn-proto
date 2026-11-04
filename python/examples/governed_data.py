@@ -5,7 +5,9 @@ service. Production adapters supply their authority and policy decisions.
 """
 
 from tn import Session
-from tn.governed import AdmissionContext, ReleaseContext
+from tn.governed import AdmissionContext, ReleaseContext, UseContext
+
+ANALYSIS = UseContext("finance", "analysis", "report")
 
 POLICY = """---
 version: 1
@@ -49,7 +51,7 @@ def main() -> None:
             )
 
         # A receiving adapter admits the object before opening its data.
-        working = session.receive(sealed, purpose="analysis", decide=admit)
+        working = session.receive(sealed, use=ANALYSIS, decide=admit)
         working.data["total"] = working.data.pop("balance")
         working.retain_groups(["default"])
         assert working.has_unreleased_changes
@@ -74,7 +76,7 @@ def main() -> None:
 
         report = working.release(
             to="internal-reporting",
-            purpose="analysis",
+            use=ANALYSIS,
             object_type="finance.report",
             decide=allow_release,
         )

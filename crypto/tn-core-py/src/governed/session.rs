@@ -1,10 +1,9 @@
 use pyo3::prelude::*;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use tn_core::governed::{GovernedDraft, GovernedReader};
 use tn_core::runtime::{Objects, Session};
 
-use super::dataset::PyDatasetSelection;
 use super::objects::{PyDraft, PyGovernance, PyObject};
 use super::reader::{PyAdmitted, PyGovernanceView, PyOpened, PyReader};
 use super::use_context::PyUseContext;
@@ -31,22 +30,54 @@ impl PyRegisters {
 #[pyclass(frozen, module = "tn.governed", name = "Session")]
 pub(super) struct PySession {
     pub(super) context: Arc<Mutex<Option<Arc<Session<'static>>>>>,
+    /// Strict admission needs one reader identity from `governance` or `admit`
+    /// through `open` or `receive`, so the session keeps one reader.
     reader: Mutex<Option<Arc<GovernedReader>>>,
 }
 
+/// A session handle that does not keep a closed session alive.
+pub(super) type WeakSession = Weak<Mutex<Option<Arc<Session<'static>>>>>;
+
+/// Refuse when the session is closed or gone. Callbacks hold only a weak handle.
+pub(super) fn ensure_live(state: &WeakSession) -> PyResult<()> {
+    let state = state
+        .upgrade()
+        .ok_or_else(|| SessionClosed::new_err("this governed session is closed"))?;
+    if state
+        .lock()
+        .map_err(|_| GovernedError::new_err("session lock poisoned"))?
+        .is_none()
+    {
+        return Err(SessionClosed::new_err("this governed session is closed"));
+    }
+    Ok(())
+}
+
+/// One configured evaluator call: the Python callback decides on a context snapshot,
+/// and a closed session refuses. `what` names the evaluator in a failure.
+fn configured(
+    callback: &Py<PyAny>,
+    state: &WeakSession,
+    what: &str,
+    snapshot: impl FnOnce(Python<'_>) -> PyResult<Py<PyAny>>,
+) -> tn_core::Result<bool> {
+    Python::with_gil(|py| {
+        let allow = super::data::decision(callback.bind(py), snapshot(py)?)?;
+        ensure_live(state)?;
+        Ok(allow)
+    })
+    .map_err(|error: PyErr| {
+        tn_core::Error::InvalidConfig(format!("configured {what} evaluator failed: {error}"))
+    })
+}
+
 impl PySession {
-    fn ensure_live(state: &std::sync::Weak<Mutex<Option<Arc<Session<'static>>>>>) -> PyResult<()> {
-        let state = state
-            .upgrade()
-            .ok_or_else(|| SessionClosed::new_err("session is closed"))?;
-        if state
-            .lock()
-            .map_err(|_| GovernedError::new_err("session lock poisoned"))?
-            .is_none()
-        {
-            return Err(SessionClosed::new_err("session is closed"));
+    /// A configured evaluator's callable, a weak session handle, and the live context.
+    fn evaluator(&self, decide: &Bound<'_, PyAny>) -> PyResult<(Py<PyAny>, WeakSession, Arc<Session<'static>>)> {
+        if !decide.is_callable() {
+            return Err(pyo3::exceptions::PyTypeError::new_err("decide must be callable"));
         }
-        Ok(())
+        Ok((decide.clone().unbind(), Arc::downgrade(&self.context), self.context()?))
     }
     fn from_context(context: Objects<'static>) -> tn_core::Result<Self> {
         Self::from_session(Session::new(context))
@@ -65,7 +96,7 @@ impl PySession {
             .clone()
             .ok_or_else(|| SessionClosed::new_err("this governed session is closed"))
     }
-    fn cached_reader(&self) -> PyResult<Arc<GovernedReader>> {
+    pub(super) fn cached_reader(&self) -> PyResult<Arc<GovernedReader>> {
         self.context()?;
         self.reader
             .lock()
@@ -129,37 +160,15 @@ impl PySession {
         object_type: Option<&str>,
     ) -> PyResult<()> {
         guard(|| {
-            if !decide.is_callable() {
-                return Err(pyo3::exceptions::PyTypeError::new_err(
-                    "decide must be callable",
-                ));
-            }
-            let callback = decide.clone().unbind();
-            let state = Arc::downgrade(&self.context);
-            let context = self.context()?;
+            let (callback, state, context) = self.evaluator(decide)?;
             let use_context = r#use.inner.clone();
+            let groups = groups.unwrap_or_else(|| vec!["default".into()]);
             py.allow_threads(|| {
-                context.configure_receive_for(
-                    object_type,
-                    use_context,
-                    groups.unwrap_or_else(|| vec!["default".into()]),
-                    move |native| {
-                        Python::with_gil(|py| {
-                            let allow = super::data::decision(
-                                callback.bind(py),
-                                Py::new(py, super::data::PyAdmission::from_native(native))?
-                                    .into_any(),
-                            )?;
-                            Self::ensure_live(&state)?;
-                            Ok(allow)
-                        })
-                        .map_err(|error: PyErr| {
-                            tn_core::Error::InvalidConfig(format!(
-                                "configured admission evaluator failed: {error}"
-                            ))
-                        })
-                    },
-                )
+                context.configure_receive_for(object_type, use_context, groups, move |native| {
+                    configured(&callback, &state, "admission", |py| {
+                        Ok(Py::new(py, super::data::PyAdmission::from_native(native))?.into_any())
+                    })
+                })
             })
             .map_err(to_py)
         })
@@ -174,29 +183,12 @@ impl PySession {
         decide: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         guard(|| {
-            if !decide.is_callable() {
-                return Err(pyo3::exceptions::PyTypeError::new_err(
-                    "decide must be callable",
-                ));
-            }
-            let callback = decide.clone().unbind();
-            let state = Arc::downgrade(&self.context);
-            let context = self.context()?;
+            let (callback, state, context) = self.evaluator(decide)?;
             let use_context = r#use.inner.clone();
             py.allow_threads(|| {
                 context.configure_release(use_context, to, object_type, move |native| {
-                    Python::with_gil(|py| {
-                        let allow = super::data::decision(
-                            callback.bind(py),
-                            Py::new(py, super::data::PyRelease::from_native(native))?.into_any(),
-                        )?;
-                        Self::ensure_live(&state)?;
-                        Ok(allow)
-                    })
-                    .map_err(|error: PyErr| {
-                        tn_core::Error::InvalidConfig(format!(
-                            "configured release evaluator failed: {error}"
-                        ))
+                    configured(&callback, &state, "release", |py| {
+                        Ok(Py::new(py, super::data::PyRelease::from_native(native))?.into_any())
                     })
                 })
             })
@@ -206,28 +198,11 @@ impl PySession {
     #[pyo3(signature=(*, decide))]
     fn configure_attach(&self, py: Python<'_>, decide: &Bound<'_, PyAny>) -> PyResult<()> {
         guard(|| {
-            if !decide.is_callable() {
-                return Err(pyo3::exceptions::PyTypeError::new_err(
-                    "decide must be callable",
-                ));
-            }
-            let callback = decide.clone().unbind();
-            let state = Arc::downgrade(&self.context);
-            let context = self.context()?;
+            let (callback, state, context) = self.evaluator(decide)?;
             py.allow_threads(|| {
                 context.configure_attach(move |native| {
-                    Python::with_gil(|py| {
-                        let allow = super::data::decision(
-                            callback.bind(py),
-                            Py::new(py, super::data::PyAttachment::from_native(native))?.into_any(),
-                        )?;
-                        Self::ensure_live(&state)?;
-                        Ok(allow)
-                    })
-                    .map_err(|error: PyErr| {
-                        tn_core::Error::InvalidConfig(format!(
-                            "configured attachment evaluator failed: {error}"
-                        ))
+                    configured(&callback, &state, "attachment", |py| {
+                        Ok(Py::new(py, super::data::PyAttachment::from_native(native))?.into_any())
                     })
                 })
             })
@@ -236,17 +211,6 @@ impl PySession {
     }
     #[pyo3(signature=(fields, policy, *, object_type=None, group="default"))]
     fn create(
-        &self,
-        py: Python<'_>,
-        fields: &Bound<'_, pyo3::types::PyDict>,
-        policy: &PyGovernance,
-        object_type: Option<&str>,
-        group: &str,
-    ) -> PyResult<super::data::PyData> {
-        super::data::create(self, py, fields, policy, object_type, group)
-    }
-    #[pyo3(signature=(fields, policy, *, object_type=None, group="default"))]
-    fn create_obj(
         &self,
         py: Python<'_>,
         fields: &Bound<'_, pyo3::types::PyDict>,
@@ -267,6 +231,8 @@ impl PySession {
     ) -> PyResult<super::data::PyData> {
         super::data::create_with_groups(self, py, groups, policy, object_type, primary_group)
     }
+    /// Receive under a configured route (purpose alone), a complete use with a
+    /// decision, or an admitted route this session made (with a decision).
     #[pyo3(signature=(sealed, *, decide=None, purpose=None, r#use=None, groups=None, selection=None))]
     #[pyo3(text_signature="($self, sealed, *, decide=None, purpose=None, use=None, groups=None, selection=None)")]
     fn receive(
@@ -277,34 +243,49 @@ impl PySession {
         purpose: Option<&str>,
         r#use: Option<&PyUseContext>,
         groups: Option<Vec<String>>,
-        selection: Option<&PyDatasetSelection>,
+        selection: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<super::data::PyData> {
-        if decide.is_none() {
-            if r#use.is_some() || groups.is_some() {
-                return Err(pyo3::exceptions::PyTypeError::new_err(
-                    "configured receipt takes purpose; explicit use/groups requires decide",
-                ));
+        let type_error = pyo3::exceptions::PyTypeError::new_err;
+        if let Ok(admitted) = sealed.extract::<PyRef<'_, super::data::PyAdmittedRoute>>() {
+            if purpose.is_some() || r#use.is_some() || groups.is_some() || selection.is_some() {
+                return Err(type_error("an admitted route already fixes its use, groups, and selections"));
             }
-            return super::data::receive_configured(
+            let decide = decide.ok_or_else(|| type_error("receiving an admitted route requires decide"))?;
+            return super::data::receive_admitted(self, py, &admitted, decide);
+        }
+        match (decide, r#use) {
+            (None, None) if groups.is_none() => {
+                let purpose = purpose.ok_or_else(|| type_error("receive requires purpose"))?;
+                super::data::receive_configured(self, py, sealed, purpose, selection)
+            }
+            (Some(decide), Some(use_context)) if purpose.is_none() => super::data::receive(
                 self,
                 py,
                 sealed,
-                purpose.ok_or_else(|| {
-                    pyo3::exceptions::PyTypeError::new_err("receive requires purpose")
-                })?,
+                use_context,
+                groups.unwrap_or_else(|| vec!["default".to_owned()]),
                 selection,
-            );
+                decide,
+            ),
+            _ => Err(type_error(
+                "a configured receipt takes purpose alone; an explicit receipt takes use and decide",
+            )),
         }
-        super::data::receive(
-            self,
-            py,
-            sealed,
-            purpose,
-            r#use,
-            groups.unwrap_or_else(|| vec!["default".to_owned()]),
-            selection,
-            decide.expect("explicit decision"),
-        )
+    }
+    /// Decide a strict receipt without opening anything. The returned route holds
+    /// the policies the received working copy would hold; `receive` opens it.
+    #[pyo3(signature=(sealed, *, r#use, groups, decide, selection=None))]
+    #[pyo3(text_signature="($self, sealed, *, use, groups, decide, selection=None)")]
+    fn admit(
+        &self,
+        py: Python<'_>,
+        sealed: &Bound<'_, PyAny>,
+        r#use: &PyUseContext,
+        groups: Vec<String>,
+        decide: &Bound<'_, PyAny>,
+        selection: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<super::data::PyAdmittedRoute> {
+        super::data::admit(self, py, sealed, r#use, groups, selection, decide)
     }
     #[pyo3(signature=(data, *, r#use=None, purpose=None, to=None, decide=None, object_type=None))]
     #[pyo3(text_signature="($self, data, *, use=None, purpose=None, to=None, decide=None, object_type=None)")]
@@ -454,6 +435,24 @@ impl PySession {
             py.allow_threads(|| reader.open(&admitted.inner, &groups))
                 .map(|inner| PyOpened { inner })
                 .map_err(to_py)
+        })
+    }
+    /// The bound object's governance hash key, derived from the governance and
+    /// manifest this session's reader decrypts. A governance view already opened
+    /// is used as is, so its governance is not decrypted again.
+    fn governance_hash_key(&self, py: Python<'_>, object: &Bound<'_, PyAny>) -> PyResult<String> {
+        guard(|| {
+            let reader = self.cached_reader()?;
+            if let Ok(view) = object.extract::<PyRef<'_, PyGovernanceView>>() {
+                let view = view.inner.clone();
+                return py.allow_threads(|| reader.governance_hash_key(&view)).map_err(to_py);
+            }
+            let object = object.extract::<PyRef<'_, PyObject>>()?.inner.clone();
+            py.allow_threads(|| {
+                let view = reader.governance(&object)?;
+                reader.governance_hash_key(&view)
+            })
+            .map_err(to_py)
         })
     }
     fn __repr__(&self) -> PyResult<String> {

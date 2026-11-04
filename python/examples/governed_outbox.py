@@ -12,6 +12,9 @@ from pathlib import Path
 import tn
 from tn.governed import AdmissionContext, ReleaseContext
 
+SETTLE = tn.UseContext("settlement", "settle", "settle")
+RECEIPT = tn.UseContext("settlement", "receipt", "publish_receipt")
+
 POLICY = """## finance.sale
 ### instruction
 Apply one credit per sale ID and return a receipt.
@@ -79,7 +82,7 @@ class CreditService:
     def apply(
         self, sealed: tn.GovernedObject, *, before_commit: Callable[[], None] | None = None
     ) -> bytes:
-        data = self.session.receive(sealed, purpose="settle", decide=self.admit)
+        data = self.session.receive(sealed, use=SETTLE, decide=self.admit)
         sale_id, amount = data.data["sale_id"], data.data["amount"]
         if not isinstance(sale_id, str) or not sale_id or type(amount) is not int or amount <= 0:
             raise ValueError("sale requires a business ID and positive integer amount")
@@ -99,7 +102,7 @@ class CreditService:
             data.data.update({"sale_id": sale_id, "credited": amount})
             reply = data.release(
                 to="settlement-client",
-                purpose="receipt",
+                use=RECEIPT,
                 object_type="finance.receipt",
                 decide=self.admit_release,
             )
@@ -124,7 +127,7 @@ def main() -> None:
     # load their own persistent contexts with Session.from_config(...).
     with tempfile.TemporaryDirectory() as directory, tn.Session(POLICY) as session:
         policy = session.policy("finance.sale")
-        request = session.create_obj(
+        request = session.create(
             {"sale_id": "sale-1", "amount": 1200}, policy, object_type="finance.sale"
         ).snapshot
         database = Path(directory) / "settlement.sqlite"

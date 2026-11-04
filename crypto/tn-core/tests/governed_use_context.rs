@@ -89,7 +89,7 @@ impl Fixture {
         }
     }
     fn reader(&self) -> GovernedReader {
-        GovernedReader::new()
+        GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap()
             .with_group("tn.agents", self.rules.clone())
             .unwrap()
             .with_group("finance", self.finance.clone())

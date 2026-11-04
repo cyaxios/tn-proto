@@ -1,6 +1,4 @@
-use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::PyBool;
 use serde_json::Value;
 use std::sync::Arc;
 use tn_core::governed::{AdmittedObject, GovernanceView, GovernedReader, OpenedObject};
@@ -91,26 +89,6 @@ impl PyGovernanceView {
             inner: self.inner.object().clone(),
         }
     }
-    /// Evaluate permitted use. The callback must return bool; its errors propagate.
-    fn authorize(&self, operation: &str, decision: &Bound<'_, PyAny>) -> PyResult<PyAdmitted> {
-        guard(|| {
-            if operation.trim().is_empty() {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "operation must be nonempty",
-                ));
-            }
-            let answer = decision.call1((self.governance(), operation))?;
-            if !answer.is_instance_of::<PyBool>() {
-                return Err(PyTypeError::new_err("governance decision must return bool"));
-            }
-            let allow = answer.extract::<bool>()?;
-            self.inner
-                .clone()
-                .authorize(operation, |_, _| Ok(allow))
-                .map(|inner| PyAdmitted { inner })
-                .map_err(to_py)
-        })
-    }
 }
 
 /// Source admitted by the application for a named operation.
@@ -198,14 +176,6 @@ impl PyOpened {
         guard(|| {
             self.inner
                 .derive(object_type)
-                .map(|inner| PyDraft { inner })
-                .map_err(to_py)
-        })
-    }
-    fn derive_under(&self, object_type: &str, governance: &PyGovernance) -> PyResult<PyDraft> {
-        guard(|| {
-            self.inner
-                .derive_under(object_type, governance.inner.clone())
                 .map(|inner| PyDraft { inner })
                 .map_err(to_py)
         })

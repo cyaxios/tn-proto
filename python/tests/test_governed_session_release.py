@@ -15,7 +15,7 @@ def test_separate_publisher_releases_native_data_with_unrelated_group_generation
     with (tn.Session.from_config(input_config) as source,
           tn.Session.from_config(input_config) as receiver,
           tn.Session(POLICY) as publisher):
-        original = source.create_obj({"amount": 42}, source.policy("research.sample"),
+        original = source.create({"amount": 42}, source.policy("research.sample"),
                                      object_type="research.sample").snapshot
         with pytest.raises(tn.governed.NotEntitled):
             publisher.governance(original)
@@ -71,7 +71,7 @@ def test_explicit_publisher_preserves_all_native_dataset_bindings_and_contracts(
 
 def test_explicit_release_refusal_strict_bool_and_callback_failure_are_atomic():
     with tn.Session(POLICY) as receiver, tn.Session(POLICY) as publisher:
-        data = receiver.create_obj({"amount": 42}, receiver.policy("research.sample"), object_type="research.sample")
+        data = receiver.create({"amount": 42}, receiver.policy("research.sample"), object_type="research.sample")
         before = data.snapshot.id, data.revision, len(data.history)
         for decide, error in [(lambda context: False, tn.governed.UseDenied),
                               (lambda context: 1, TypeError)]:
@@ -89,7 +89,7 @@ def test_explicit_release_refusal_strict_bool_and_callback_failure_are_atomic():
 
 def test_reentrant_mutation_and_closed_publisher_cannot_sign_a_stale_candidate():
     with tn.Session(POLICY) as receiver, tn.Session(POLICY) as publisher:
-        data = receiver.create_obj({"amount": 42}, receiver.policy("research.sample"), object_type="research.sample")
+        data = receiver.create({"amount": 42}, receiver.policy("research.sample"), object_type="research.sample")
         original = data.snapshot.id
         def mutate(context):
             data.data["amount"] = 99

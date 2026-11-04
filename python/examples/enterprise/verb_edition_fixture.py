@@ -33,7 +33,9 @@ def downstream_use():
 
 
 def open_metadata(session, obj, group):
-    admitted = session.governance(obj).authorize("inspect_metadata", lambda *_: True)
+    admitted = session.governance(obj).accept(
+        use=g.UseContext("fixtures", "metadata", "inspect_metadata"), groups=[group], decide=lambda _: True
+    )
     return session.open(admitted, [group])
 
 

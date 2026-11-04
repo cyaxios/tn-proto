@@ -26,7 +26,7 @@ def test_hello_world():
             return context.writer == session.did and context.governance.matches_contract(expected)
 
         session.configure_receive(use=tn.UseContext("hello", "greeting", "read"), decide=decide)
-        source = session.create_obj({"message": "Hello, world!"}, policy=expected)
+        source = session.create({"message": "Hello, world!"}, policy=expected)
         received = session.receive(source, purpose="greeting")
         assert received.data["message"] == "Hello, world!"
         assert source.object_type == "hello.message"
@@ -41,7 +41,7 @@ def test_hello_world():
 
 def test_configuration_and_denial():
     with tn.Session(POLICY) as session, tn.Session(POLICY) as other:
-        source = session.create_obj({"message": "hello"}, session.policy("hello.message"))
+        source = session.create({"message": "hello"}, session.policy("hello.message"))
         with pytest.raises(ValueError, match="not configured"):
             session.receive(source, purpose="greeting")
         use = tn.UseContext("hello", "greeting", "read")
@@ -57,7 +57,7 @@ def test_configuration_and_denial():
 
 def test_evaluator_failure_and_close():
     with tn.Session(POLICY) as session:
-        source = session.create_obj({"message": "hello"}, session.policy("hello.message"))
+        source = session.create({"message": "hello"}, session.policy("hello.message"))
         session.configure_receive(use=tn.UseContext("hello", "greeting", "read"), decide=lambda _: "yes")
         with pytest.raises(ValueError, match="must return bool"):
             session.receive(source, purpose="greeting")
@@ -76,7 +76,7 @@ def test_selected_groups_and_explicit_overrides():
             groups=["private", "default"], decide=lambda _: True,
         )
         assert session.receive(source, purpose="private_read").data["number"] == 42
-        with pytest.raises(TypeError, match="requires decide"):
+        with pytest.raises(TypeError, match="explicit receipt takes use and decide"):
             session.receive(source, purpose="private_read", groups=["default"])
 
 
@@ -84,7 +84,7 @@ def test_tampered_publication_and_closing_in_evaluator():
     import json
 
     with tn.Session(POLICY) as session:
-        source = session.create_obj({"message": "hello"}, session.policy("hello.message"))
+        source = session.create({"message": "hello"}, session.policy("hello.message"))
         called = []
 
         def admit(context):
@@ -105,7 +105,7 @@ def test_tampered_publication_and_closing_in_evaluator():
 def test_external_selected_policy_keeps_authority_and_infers_type():
     with tn.Session(POLICY) as session, tn.Session(POLICY) as external:
         policy = external.policy("hello.message")
-        source = session.create_obj({"message": "hello"}, policy)
+        source = session.create({"message": "hello"}, policy)
         assert source.object_type == "hello.message"
         assert source.governance.governed_by == external.did
         assert source.snapshot.writer == session.did
@@ -119,15 +119,15 @@ def test_two_input_types_share_one_purpose():
         use = tn.UseContext("analytics", "valuation", "calculate")
         session.configure_receive(use=use, object_type="hello.message", groups=["prices"], decide=lambda _: True)
         session.configure_receive(use=use, object_type="hello.positions", groups=["holdings"], decide=lambda _: True)
-        prices = session.create_obj({"price": 125}, session.policy("hello.message"), group="prices")
-        positions = session.create_obj({"quantity": 2}, session.policy("hello.positions"), group="holdings")
+        prices = session.create({"price": 125}, session.policy("hello.message"), group="prices")
+        positions = session.create({"quantity": 2}, session.policy("hello.positions"), group="holdings")
         assert session.receive(prices, purpose="valuation").data["price"] == 125
         assert session.receive(positions, purpose="valuation").data["quantity"] == 2
 
 
 def test_configured_release_and_attachment_preserve_history():
     with tn.Session(POLICY) as session, tn.Session(POLICY) as authority:
-        source = session.create_obj({"message": "hello"}, session.policy("hello.message"))
+        source = session.create({"message": "hello"}, session.policy("hello.message"))
         initial = source.snapshot
         with pytest.raises(ValueError, match="not configured"):
             source.attach(authority.policy("hello.message"))
@@ -152,7 +152,7 @@ def test_configured_release_and_attachment_preserve_history():
 
 def test_configured_release_refuses_mutation_during_decision():
     with tn.Session(POLICY) as session:
-        source = session.create_obj({"message": "hello"}, session.policy("hello.message"))
+        source = session.create({"message": "hello"}, session.policy("hello.message"))
         initial = source.snapshot
         def mutate(_):
             source.data["message"] = "changed"
@@ -166,7 +166,7 @@ def test_configured_release_refuses_mutation_during_decision():
 
 def test_configured_attachment_refuses_mutation_during_decision():
     with tn.Session(POLICY) as session, tn.Session(POLICY) as authority:
-        source = session.create_obj({"message": "hello"}, session.policy("hello.message"))
+        source = session.create({"message": "hello"}, session.policy("hello.message"))
         def mutate(_):
             source.data["message"] = "changed"
             return True
@@ -188,7 +188,7 @@ def test_bound_workflow_live_authority_and_fixed_routes():
     work = session.workflow(receive="read", release="send")
     assert isinstance(work, tn.Workflow)
     session.configure_receive(use=tn.UseContext("hello", "read", "read"), object_type="hello.message", decide=lambda _: False)
-    source = session.create_obj({"message": "hello"}, session.policy("hello.message"))
+    source = session.create({"message": "hello"}, session.policy("hello.message"))
     with pytest.raises(tn.governed.UseDenied):
         session.receive(source, purpose="read")
     data = work.receive(source)
@@ -216,7 +216,7 @@ def test_workflow_release_rejects_callback_mutation():
         session.configure_receive(use=tn.UseContext("hello", "read", "read"), decide=lambda _: True)
         session.configure_release(use=tn.UseContext("hello", "send", "publish"), to="receiver", object_type="hello.message", decide=lambda _: True)
         work = session.workflow(receive="read", release="send")
-        data = work.receive(session.create_obj({"message": "hello"}, session.policy("hello.message")))
+        data = work.receive(session.create({"message": "hello"}, session.policy("hello.message")))
         original = data.snapshot.wire
         def change(_):
             data.data["message"] = "changed during decision"
@@ -230,7 +230,7 @@ def test_workflow_attachment_rejects_callback_mutation():
     with tn.Session(POLICY) as session:
         session.configure_receive(use=tn.UseContext("hello", "read", "read"), decide=lambda _: True)
         session.configure_release(use=tn.UseContext("hello", "send", "publish"), to="receiver", object_type="hello.message", decide=lambda _: True)
-        data = session.create_obj({"message": "hello"}, session.policy("hello.message"))
+        data = session.create({"message": "hello"}, session.policy("hello.message"))
         def change(_):
             data.data["message"] = "changed during attachment"
             return True
