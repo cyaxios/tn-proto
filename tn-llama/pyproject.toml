@@ -1,0 +1,12 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tn-llama-client"
+version = "2026.12.20"
+requires-python = ">=3.12"
+dependencies = ["tn-proto==2026.12.20"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["python/tn_llama_client"]

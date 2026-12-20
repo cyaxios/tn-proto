@@ -1,0 +1,10 @@
+[package]
+name = "tn-proto"
+version = "2026.12.20"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Signed governed data and policy-aware sessions"
+
+[dependencies]
+tn-core = { path = "../crypto/tn-core" }

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["maturin>=1.13,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+module-name = "tn._native"
+python-source = "."
+manifest-path = "../crypto/tn-py/Cargo.toml"
+include = ["tn/py.typed", "tn/governed/*.pyi", "tn/providers/*.pyi"]
+exclude = ["tn/**/__pycache__/**", "tn/**/*.pyc"]
+
+[project]
+name = "tn-proto"
+version = "2026.12.20"
+description = "TN governed data objects and application sessions"
+requires-python = ">=3.12"
+dependencies = ["cryptography>=43", "typing-extensions>=4.8", "PyYAML>=6"]

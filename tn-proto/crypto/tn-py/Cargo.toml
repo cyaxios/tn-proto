@@ -1,0 +1,20 @@
+[package]
+name = "tn-proto-native"
+version = "2026.12.20"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Combined PyO3 extension (tn-core + tn-btn + tn-hibe) for the single tn-proto wheel."
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+tn-core-py = { path = "../tn-core-py" }
+tn-btn-py = { path = "../tn-btn-py" }
+tn-hibe-py = { path = "../tn-hibe-py" }
+pyo3 = { version = "0.24", features = ["extension-module", "abi3-py39"] }
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+mimalloc = { version = "0.1.52", default-features = false }
