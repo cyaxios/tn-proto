@@ -1,1 +1,0 @@
-TN Decrypt uses the Cyaxios brand tile in the checked-in icon16.png, icon32.png, icon48.png, icon128.png, and icon512.png files.

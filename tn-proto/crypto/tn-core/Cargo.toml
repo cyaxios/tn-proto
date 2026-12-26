@@ -1,0 +1,45 @@
+[package]
+name = "tn-core"
+version = "2026.12.20"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "TN governed data protocol: encrypted contracts, signed envelopes, selected opening and derivation."
+
+[dependencies]
+zstd = { version = "0.13", optional = true }
+tn-btn = { path = "../tn-btn" }
+tn-hibe = { path = "../tn-hibe", optional = true }
+sha2 = { workspace = true }
+hmac = { workspace = true }
+hkdf = { workspace = true }
+ed25519-dalek = { workspace = true }
+curve25519-dalek = { version = "4", optional = true }
+subtle = { workspace = true }
+zeroize = { workspace = true }
+rand_core = { workspace = true }
+thiserror = { workspace = true }
+hex = { workspace = true }
+base64 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yml = "0.0.12"
+aes = { optional = true, version = "0.8", features = ["zeroize"] }
+aes-gcm = { optional = true, version = "0.10", features = ["aes", "zeroize"] }
+aes-kw = { optional = true, version = "0.2.1", features = ["std"] }
+uuid = { version = "1", features = ["v4", "v7"] }
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+bs58 = "0.5"
+tempfile = { version = "3", optional = true }
+fs4 = {version = "0.13", optional = true}
+
+[features]
+fs-locking = ["fs", "dep:fs4"]
+default = ["fs-locking", "hibe", "native-jwe"]
+hibe = ["dep:tn-hibe"]
+native-jwe = ["dep:aes", "dep:aes-kw", "dep:aes-gcm", "dep:curve25519-dalek"]
+fs = ["dep:zstd", "dep:tempfile"]
+
+[[example]]
+name = "governed_workflow"
+required-features = ["fs"]
