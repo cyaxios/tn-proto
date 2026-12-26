@@ -133,6 +133,7 @@ impl PyData {
     ) -> PyResult<()> {
         guard(|| self.mutate(|data| data.select(groups, fields.as_ref())))
     }
+    /// Return the current signed bytes. Release any changes before forwarding.
     fn forward<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
         guard(|| {
             Ok(pyo3::types::PyBytes::new(
@@ -157,8 +158,42 @@ impl PyData {
             ))
         })
     }
-    /// Make a fresh working value in this session, under all the inputs' rules.
-    /// The caller supplies the output fields; no input values or publications are copied.
+    /// Build an unpublished reply with only the supplied fields. The group defaults
+    /// to this object's primary group. List additional inputs from this session
+    /// to keep their policies, catalog bindings and source links too. Every input
+    /// must have signed sources. Release edits first to link to the edited version.
+    ///
+    /// Call release on the result or pass it to Workflow.release for a decision.
+    #[pyo3(signature = (object_type, fields, *, group=None, inputs=None))]
+    fn derive(
+        &self,
+        object_type: &str,
+        fields: &Bound<'_, pyo3::types::PyDict>,
+        group: Option<&str>,
+        inputs: Option<Vec<PyRef<'_, Self>>>,
+    ) -> PyResult<Self> {
+        guard(|| {
+            session(&self.session)?;
+            let group = group.unwrap_or(&self.default_group);
+            let fields = codec::fields(fields)?;
+            let mut additional = Vec::new();
+            for input in inputs.unwrap_or_default() {
+                if !Arc::ptr_eq(&self.session, &input.session) {
+                    return Err(PyTypeError::new_err(
+                        "receive all inputs in the same session",
+                    ));
+                }
+                additional.push(input.inclusion()?);
+            }
+            let output = self
+                .locked()?
+                .derive(object_type, group, fields, additional)
+                .map_err(to_py)?;
+            Ok(Self::new(output, self.session.clone(), group.to_owned()))
+        })
+    }
+    /// Start a new set of groups under the input contracts and catalog bindings,
+    /// without source links. Use derive for a reply linked to its inputs.
     #[pyo3(signature = (object_type, groups, *, inputs=None, primary_group=None))]
     fn policy_output(
         &self,
@@ -415,6 +450,9 @@ impl PyData {
             })
         })
     }
+    /// Publish through this object's session. Supply purpose for a configured
+    /// plan (optionally add decide), or use, to and decide for an explicit
+    /// release. An explicit release may also supply object_type.
     #[pyo3(signature=(*, to=None, decide=None, purpose=None, r#use=None, object_type=None))]
     #[pyo3(
         text_signature = "($self, *, to=None, decide=None, purpose=None, use=None, object_type=None)"

@@ -41,3 +41,16 @@ def test_release_preserves_wire_and_checks_identity():
     value["output_object_id"] = source["object_id"]
     with pytest.raises(ValueError):
         NativeModelRelease.from_http_json(json.dumps(value).encode())
+
+
+def test_package_exports_the_existing_client_and_request_types():
+    import tn_llama_client as client
+    from tn_llama_client.clients import GovernedLlamaClient, NativeOutputReader
+    from tn_llama_client.transcript import HttpTranscript
+
+    assert client.GovernedLlamaClient is GovernedLlamaClient
+    assert client.NativeOutputReader is NativeOutputReader
+    assert client.HttpTranscript is HttpTranscript
+    assert client.NativeModelRelease is NativeModelRelease
+    assert client.build_model_request is build_model_request
+    assert client.model_request_digest is model_request_digest

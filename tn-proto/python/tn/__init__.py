@@ -8,6 +8,8 @@ except PackageNotFoundError:
 
 from . import governed, providers
 from .governed import (
+    AdmissionContext,
+    AttachmentContext,
     ContractBinding,
     DataObject,
     DatasetBinding,
@@ -18,16 +20,23 @@ from .governed import (
     EvaluatorArtifactSet,
     Governance,
     GovernedDraft,
+    GovernedError,
     GovernedObject,
     LineageVerifier,
+    NotAPublisher,
+    NotEntitled,
     ObjectRegisters,
     PolicyDag,
     PolicyParent,
     PolicyRelation,
     PolicyRevision,
     PolicyRevisionDraft,
+    ReleaseContext,
     Session,
+    SessionClosed,
     UseContext,
+    UseDenied,
+    VerificationError,
     VerifiedLineage,
     Workflow,
 )

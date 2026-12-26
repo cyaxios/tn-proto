@@ -1,8 +1,7 @@
-from typing import BinaryIO, Sequence
 from collections.abc import Callable, MutableMapping, MutableSequence, Sequence
 from os import PathLike
 from types import TracebackType
-from typing import ClassVar, NoReturn, TypeAlias
+from typing import BinaryIO, ClassVar, NoReturn, TypeAlias, overload
 
 _Json: TypeAlias = None | bool | int | float | str | list["_Json"] | dict[str, "_Json"]
 _JsonInput: TypeAlias = (
@@ -189,8 +188,18 @@ class DataObject:
     def write(self, destination: str | PathLike[str] | BinaryIO) -> None: ...
     def __init__(self, _native: NoReturn) -> None: ...
     def copy(self) -> DataObject: ...
+    def derive(
+        self, object_type: str, fields: dict[str, _JsonInput], *,
+        group: str | None = None, inputs: Sequence[DataObject] | None = None,
+    ) -> DataObject:
+        """Build an unpublished result in the primary or named group using only fields.
+        Keep policies, catalog bindings and source links from this and any additional
+        inputs received in the same session. Each needs signed sources. Release edits
+        first to reference that version. Call release on the result to publish it."""
+
     def policy_output(self, object_type: str, groups: dict[str, dict[str, _JsonInput]], *,
-                      inputs: Sequence[DataObject] = (), primary_group: str | None = None) -> DataObject: ...
+                      inputs: Sequence[DataObject] = (), primary_group: str | None = None) -> DataObject:
+        """Keep policies and catalog bindings without source links. Use derive for linked replies."""
     @property
     def object_type(self) -> str: ...
     @property
@@ -243,17 +252,17 @@ class DataObject:
     def bind_manifest(self, group: str) -> None: ...
     @property
     def manifest(self) -> str | None: ...
+    @overload
     def release(
-        self,
-        *,
-        to: str | None = None,
-        decide: Callable[[ReleaseContext], bool] | None = None,
-        purpose: str | None = None,
-        use: UseContext | None = None,
+        self, *, purpose: str, decide: Callable[[ReleaseContext], bool] | None = None,
+    ) -> GovernedObject:
+        """Apply the configured release plan and any additional decision."""
+    @overload
+    def release(
+        self, *, use: UseContext, to: str, decide: Callable[[ReleaseContext], bool],
         object_type: str | None = None,
     ) -> GovernedObject:
-        """Release under a configured plan (`purpose`, optional `decide`) or an explicit
-        complete `use` with `to` and `decide`."""
+        """Decide on this use and destination before signing the publication."""
 
 class GovernedDraft:
     def __init__(self, object_type: str, governance: Governance) -> None: ...
@@ -351,9 +360,14 @@ class AdmittedRoute:
 class ObjectRegisters:
     def __init__(self, *, creation: str | PathLike[str] | None = None, release: str | PathLike[str] | None = None) -> None: ...
 
+_Source: TypeAlias = str | bytes | GovernedObject | DataObject
+_Selection: TypeAlias = DatasetSelection | Sequence[DatasetSelection] | None
+
 class Session:
+    """Use Session(policy) for local keys or Session.from_config(path) for existing keys."""
     def create(self, fields: dict[str, _JsonInput], policy: Governance, *, object_type: str | None = None, group: str = "default") -> DataObject: ...
-    def workflow(self, *, receive: str, release: str) -> Workflow: ...
+    def workflow(self, *, receive: str, release: str) -> Workflow:
+        """Bind configured purposes for repeated receive and release decisions."""
     def __init__(
         self, policy: str, *, groups: Sequence[str] | None = None, policy_id: str = "agents.md", registers: ObjectRegisters | None = None
     ) -> None: ...
@@ -367,18 +381,20 @@ class Session:
         object_type: str | None = None,
         primary_group: str = "default",
     ) -> DataObject: ...
+    @overload
+    def receive(self, sealed: _Source, *, purpose: str, selection: _Selection = None) -> DataObject:
+        """Use the groups and decision configured for this purpose."""
+    @overload
     def receive(
-        self,
-        sealed: str | bytes | GovernedObject | DataObject | AdmittedRoute,
-        *,
-        decide: Callable[[AdmissionContext], bool] | None = None,
-        purpose: str | None = None,
-        use: UseContext | None = None,
-        groups: Sequence[str] | None = None,
-        selection: DatasetSelection | Sequence[DatasetSelection] | None = None,
+        self, sealed: _Source, *, use: UseContext, decide: Callable[[AdmissionContext], bool],
+        groups: Sequence[str] | None = None, selection: _Selection = None,
     ) -> DataObject:
-        """A configured route takes `purpose` alone; an explicit receipt takes `use` and
-        `decide`; an `AdmittedRoute` from `admit` takes `decide` alone."""
+        """Verify the publication, decide on this use and open the requested groups."""
+    @overload
+    def receive(
+        self, sealed: AdmittedRoute, *, decide: Callable[[AdmissionContext], bool],
+    ) -> DataObject:
+        """Repeat the decision for the use and groups fixed by this session's admit."""
     def admit(
         self,
         sealed: str | bytes | GovernedObject | DataObject,
@@ -398,18 +414,17 @@ class Session:
     ) -> None: ...
     def configure_attach(self, *, decide: Callable[[AttachmentContext], bool]) -> None: ...
     def check_groups(self, groups: Sequence[str]) -> PublicationReport: ...
+    @overload
     def release(
-        self,
-        data: DataObject,
-        *,
-        use: UseContext | None = None,
-        purpose: str | None = None,
-        to: str | None = None,
-        decide: Callable[[ReleaseContext], bool] | None = None,
+        self, data: DataObject, *, purpose: str, decide: Callable[[ReleaseContext], bool] | None = None,
+    ) -> GovernedObject:
+        """Apply the configured release plan and any additional decision."""
+    @overload
+    def release(
+        self, data: DataObject, *, use: UseContext, to: str, decide: Callable[[ReleaseContext], bool],
         object_type: str | None = None,
     ) -> GovernedObject:
-        """Release under a configured plan (`purpose`, optional `decide`) or an explicit
-        complete `use` with `to` and `decide`."""
+        """Decide on this use and destination before signing the publication."""
     def require_groups(self, groups: Sequence[str]) -> None: ...
     @property
     def did(self) -> str: ...

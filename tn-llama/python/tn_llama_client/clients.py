@@ -5,9 +5,13 @@ import re
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import tn
 
 from .protocol import NativeModelRelease, _without_duplicate_keys, build_model_request
 from .tool_evidence import ToolEvidenceExpectation
@@ -65,19 +69,24 @@ class NativeOutputReader:
     """
 
     def __init__(
-        self, session, *, expected_source, expected_writer, use, destination,
-        catalog, policy_dag, decide, resolve_ancestor=None, release_use=None, carried_policy=False,
-        expected_source_view=None, source_edition_id=None,
-        expected_object_type="report.generated",
-        expected_tool_object_type="compliance.creation.logged",
-        expected_tool_name=None,
-        expected_tool_sections=None,
-        tool_expectations=(),
-        required_tools=(),
-        expected_request_digest=None,
-        lineage_max_objects=1024,
-        lineage_max_depth=64,
-    ):
+        self, session: "tn.Session", *, expected_source: "tn.GovernedObject",
+        expected_writer: str, use: "tn.UseContext", destination: str,
+        catalog: "tn.DatasetCatalog", policy_dag: "tn.PolicyDag",
+        decide: Callable[["tn.AdmissionContext"], bool],
+        resolve_ancestor: Callable[[str], "tn.governed.GovernanceView"] | None = None,
+        release_use: "tn.UseContext | None" = None, carried_policy: bool = False,
+        expected_source_view: "tn.governed.GovernanceView | None" = None,
+        source_edition_id: str | None = None,
+        expected_object_type: str = "report.generated",
+        expected_tool_object_type: str = "compliance.creation.logged",
+        expected_tool_name: str | None = None,
+        expected_tool_sections: Sequence[str] | None = None,
+        tool_expectations: Sequence[ToolEvidenceExpectation] = (),
+        required_tools: Sequence[str] = (),
+        expected_request_digest: str | None = None,
+        lineage_max_objects: int = 1024,
+        lineage_max_depth: int = 64,
+    ) -> None:
         import tn
         if not isinstance(expected_source, tn.GovernedObject) or not isinstance(use, tn.UseContext):
             raise TypeError("recipient requires its exact native source and UseContext")
@@ -95,26 +104,39 @@ class NativeOutputReader:
         self.destination = destination
         self.catalog = catalog
         self.policy_dag = policy_dag
+        self._configure_source(carried_policy, expected_source_view, source_edition_id, resolve_ancestor)
+        self.decide = decide
+        self.release_use = release_use
+        self.expected_object_type = expected_object_type
+        self._configure_tools(
+            expected_tool_object_type, expected_tool_name, expected_tool_sections,
+            tool_expectations, required_tools,
+        )
+        self.expected_request_digest = self._request_digest(expected_request_digest)
+
+    def _configure_source(self, carried_policy, expected_source_view, source_edition_id, resolve_ancestor):
         if carried_policy:
             from tn.governed import GovernanceView
-            if not isinstance(expected_source_view, GovernanceView) or expected_source_view.object.id != expected_source.id:
+            if not isinstance(expected_source_view, GovernanceView) or expected_source_view.object.id != self.expected_source.id:
                 raise ValueError("carried-policy recipient requires the verified view of its exact model input")
         self.source_binding = None
         if source_edition_id is not None:
-            if not carried_policy:
+            if not carried_policy or expected_source_view is None:
                 raise ValueError("a source edition requires a current policy carrier")
-            edition = catalog.get(source_edition_id)
+            edition = self.catalog.get(source_edition_id)
             if edition is None:
                 raise ValueError("source edition was not admitted by this recipient")
-            selection = catalog.select(edition.dataset, edition.edition, source_edition_id, use)
-            selection.verify_source(expected_source_view, use, edition.source_groups)
+            selection = self.catalog.select(edition.dataset, edition.edition, source_edition_id, self.use)
+            selection.verify_source(expected_source_view, self.use, edition.source_groups)
             self.source_binding = selection.binding
         self.expected_source_view = expected_source_view
         self.carried_policy = carried_policy
         self.resolve_ancestor = resolve_ancestor
-        self.decide = decide
-        self.release_use = release_use
-        self.expected_object_type = expected_object_type
+
+    def _configure_tools(
+        self, expected_tool_object_type, expected_tool_name, expected_tool_sections,
+        tool_expectations, required_tools,
+    ):
         self.expected_tool_object_type = expected_tool_object_type
         self.expected_tool_name = expected_tool_name
         self.expected_tool_sections = (
@@ -128,6 +150,8 @@ class NativeOutputReader:
                 raise ValueError("tool expectations must have unique names")
             expectations[expectation.name] = expectation
         if expected_tool_name is not None or expected_tool_sections is not None:
+            if self.expected_tool_sections is None:
+                raise TypeError("a named tool requires its expected sections")
             single_tool = ToolEvidenceExpectation(
                 expected_tool_name, self.expected_tool_sections, expected_tool_object_type,
             )
@@ -142,11 +166,10 @@ class NativeOutputReader:
             raise ValueError("every required tool must have a configured evidence expectation")
         if len(set(required)) != len(required):
             raise ValueError("required tools must have unique names")
-        if required and release_use is None:
+        if required and self.release_use is None:
             raise ValueError("required tool evidence needs the expected release use")
         self.tool_expectations = MappingProxyType(expectations)
         self.required_tools = frozenset(required)
-        self.expected_request_digest = self._request_digest(expected_request_digest)
 
     @staticmethod
     def _request_digest(value):
@@ -247,8 +270,10 @@ class NativeOutputReader:
             raise ValueError("native tool payload differs from the configured request")
         return expectation.name, payload["model_tool_call_id"], payload["request_digest"]
 
-    def open(self, release: NativeModelRelease, *, expected_request_digest=None):
-        import tn
+    def open(
+        self, release: NativeModelRelease, *, expected_request_digest: str | None = None,
+    ) -> "tn.DataObject":
+        """Check the response, signed source links and tool evidence before admission."""
         expected_digest = self._request_digest(expected_request_digest)
         if (expected_digest is not None and self.expected_request_digest is not None
                 and expected_digest != self.expected_request_digest):
@@ -256,6 +281,18 @@ class NativeOutputReader:
         expected_digest = expected_digest or self.expected_request_digest
         if not isinstance(release, NativeModelRelease):
             raise TypeError("native recipient requires a version 2 release")
+        output, view, tool_objects = self._verified_report(release, expected_digest)
+        source_view = (self.expected_source_view if self.carried_policy
+                       else self.resolve_ancestor(self.expected_source.id))
+        if source_view.object.id != self.expected_source.id:
+            raise PermissionError("ancestor resolver substituted the expected model input")
+        tools = self._verified_tools(tool_objects, source_view)
+        self._verify_lineage(view, source_view, tools)
+        self._check_completions(release, tool_objects, expected_digest)
+        return self._receive(output)
+
+    def _verified_report(self, release, expected_digest):
+        import tn
         output = release.output_object
         if not isinstance(output, tn.GovernedObject):
             raise TypeError("native release requires a verified GovernedObject")
@@ -288,11 +325,9 @@ class NativeOutputReader:
             raise PermissionError(
                 "native report does not reference the exact input and tool publications"
             )
+        return output, view, tool_objects
 
-        source_view = (self.expected_source_view if self.carried_policy
-                       else self.resolve_ancestor(self.expected_source.id))
-        if source_view.object.id != self.expected_source.id:
-            raise PermissionError("ancestor resolver substituted the expected model input")
+    def _verified_tools(self, tool_objects, source_view):
         tool_views = {}
         for tool in tool_objects:
             if tool.writer != self.expected_writer:
@@ -318,7 +353,10 @@ class NativeOutputReader:
                     tool_view, self.catalog, self.policy_dag, self.resolve_ancestor,
                 )
             tool_views[tool.id] = tool_view
+        return tool_views
 
+    def _verify_lineage(self, view, source_view, tool_views):
+        sources = view.governance.sources
         if self.carried_policy:
             if not self._matches_references(sources, (source_view, *tool_views.values())):
                 raise PermissionError("native report inputs do not match their signed source policies")
@@ -339,14 +377,11 @@ class NativeOutputReader:
                 return self.resolve_ancestor(identity)
 
             self.lineage_verifier.verify(view, self.catalog, self.policy_dag, resolve)
+
+    def _check_completions(self, release, tool_objects, expected_digest):
         completed, call_ids, request_digests = set(), set(), set()
         for tool in tool_objects:
-            admitted = self.session.receive(
-                tool,
-                use=self.use,
-                groups=["default"],
-                decide=lambda admission, tool=tool: self._accept(admission, tool),
-            )
+            admitted = self._receive(tool)
             name, call_id, request_digest = self._validate_tool_payload(
                 release, tool, admitted.data,
             )
@@ -362,11 +397,12 @@ class NativeOutputReader:
         if not self.required_tools.issubset(completed):
             raise PermissionError("native report lacks required tool completion evidence")
 
+    def _receive(self, publication: "tn.GovernedObject") -> "tn.DataObject":
         return self.session.receive(
-            output,
+            publication,
             use=self.use,
             groups=["default"],
-            decide=lambda admission: self._accept(admission, output),
+            decide=lambda admission: self._accept(admission, publication),
         )
 
 
@@ -381,7 +417,10 @@ class GovernedLlamaClient:
         self.api_key = api_key
         self.transcript = transcript
 
-    def submit_model(self, object, prompt: str, use, *, destination: str) -> NativeModelRelease:
+    def submit_model(
+        self, object: "tn.GovernedObject", prompt: str, use: "tn.UseContext", *, destination: str,
+    ) -> NativeModelRelease:
+        """Send a signed input. Pass the encrypted release to NativeOutputReader.open."""
         return self.submit_request(build_model_request(object, prompt, use, destination=destination))
 
     def submit_request(self, body: bytes) -> NativeModelRelease:

@@ -66,6 +66,15 @@ def validate(build):
         raise ValueError("TN-Llama version mismatch.")
 
 
+def stage_examples(dest):
+    examples = Path("tn-proto/python/examples")
+    dest.mkdir()
+    for name in git("ls-files", "--", (examples / "persistent_keys").as_posix()).splitlines():
+        shutil.copyfile(ROOT / name, dest / Path(name).name)
+    for name in ("README.md", "_portfolio.py", "portfolio_reply.py", "portfolio_join.py", "model_request.py"):
+        shutil.copyfile(ROOT / examples / name, dest / name)
+
+
 def stage(build, dest):
     validate(build)
     dest.mkdir(parents=True)
@@ -76,10 +85,7 @@ def stage(build, dest):
     for name in ("VERSION", "requirements-win-x64.txt", "scripts/install.ps1", "scripts/check.py",
                  "README.md", "tn-proto/LICENSE", "vendor/llama.cpp.LICENSE"):
         shutil.copyfile(ROOT / name, dest / Path(name).name)
-    examples = "tn-proto/python/examples/persistent_keys"
-    (dest / "example").mkdir()
-    for name in git("ls-files", "--", examples).splitlines():
-        shutil.copyfile(ROOT / name, dest / "example" / Path(name).name)
+    stage_examples(dest / "example")
     (dest / "bin").mkdir()
     shutil.copyfile(build / "standalone/bin/llama-server.exe", dest / "bin/tn-llama.exe")
 

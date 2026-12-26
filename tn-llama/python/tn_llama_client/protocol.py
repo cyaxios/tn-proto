@@ -4,7 +4,11 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import tn
+
 
 def _without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     value: dict[str, Any] = {}
@@ -15,7 +19,9 @@ def _without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return value
 
 
-def build_model_request(object, prompt: str, use, *, destination: str) -> bytes:
+def build_model_request(
+    object: "tn.GovernedObject", prompt: str, use: "tn.UseContext", *, destination: str,
+) -> bytes:
     """Transport an exact native publication and complete use to the v2 endpoint."""
     import tn
     if not isinstance(object, tn.GovernedObject) or not isinstance(use, tn.UseContext):
@@ -64,9 +70,9 @@ class NativeModelRelease:
     run_id: str
     source_object_id: str
     output_object_id: str
-    output_object: object
+    output_object: "tn.GovernedObject"
     trace: list[Any]
-    tool_objects: tuple[object, ...] = ()
+    tool_objects: tuple["tn.GovernedObject", ...] = ()
 
     @classmethod
     def from_http_json(cls, raw: bytes) -> "NativeModelRelease":

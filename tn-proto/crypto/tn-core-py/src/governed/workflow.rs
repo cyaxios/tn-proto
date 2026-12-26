@@ -478,6 +478,7 @@ impl PyWorkflow {
 }
 #[pymethods]
 impl PyWorkflow {
+    /// Verify and open the selected input under this workflow's receive rule.
     #[pyo3(signature = (source, *, selection=None))]
     fn receive(
         &self,
@@ -515,6 +516,7 @@ impl PyWorkflow {
             })
         })
     }
+    /// Apply the release rule and any additional decision, then sign the result.
     #[pyo3(signature = (data, *, decide=None))]
     fn release(
         &self,

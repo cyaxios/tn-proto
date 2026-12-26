@@ -209,6 +209,8 @@ impl PySession {
             .map_err(to_py)
         })
     }
+    /// Sign new data under a policy. For a result computed from received data,
+    /// use DataObject.derive so the result keeps the input's source links.
     #[pyo3(signature=(fields, policy, *, object_type=None, group="default"))]
     fn create(
         &self,
@@ -231,8 +233,12 @@ impl PySession {
     ) -> PyResult<super::data::PyData> {
         super::data::create_with_groups(self, py, groups, policy, object_type, primary_group)
     }
-    /// Receive under a configured route (purpose alone), a complete use with a
-    /// decision, or an admitted route this session made (with a decision).
+    /// Verify a publication and open the groups approved for this use.
+    ///
+    /// Pass purpose for a configured route, or use and decide for an explicit
+    /// decision (groups defaults to ["default"]). Either accepts selection.
+    /// For a route returned by this session's admit, pass only decide to repeat
+    /// the decision before opening the groups fixed at admission.
     #[pyo3(signature=(sealed, *, decide=None, purpose=None, r#use=None, groups=None, selection=None))]
     #[pyo3(
         text_signature = "($self, sealed, *, decide=None, purpose=None, use=None, groups=None, selection=None)"
@@ -292,6 +298,9 @@ impl PySession {
     ) -> PyResult<super::data::PyAdmittedRoute> {
         super::data::admit(self, py, sealed, r#use, groups, selection, decide)
     }
+    /// Publish through this session. Pass purpose for its configured plan and
+    /// optionally decide for an additional check. For an explicit release pass
+    /// use, to and decide, with object_type if changing the result type.
     #[pyo3(signature=(data, *, r#use=None, purpose=None, to=None, decide=None, object_type=None))]
     #[pyo3(
         text_signature = "($self, data, *, use=None, purpose=None, to=None, decide=None, object_type=None)"
@@ -373,6 +382,8 @@ impl PySession {
             .map_err(to_py)
         })
     }
+    /// Bind configured purpose names once for a handler that calls
+    /// work.receive(wire) and work.release(result) on each request.
     #[pyo3(signature = (*, receive, release))]
     fn workflow(&self, receive: &str, release: &str) -> PyResult<super::data::PyWorkflow> {
         guard(|| super::data::PyWorkflow::bind(self, receive, release))

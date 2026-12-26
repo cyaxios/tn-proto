@@ -1,7 +1,7 @@
 //! Adding admitted policies, dataset bindings, and causal inputs to a working copy.
 //! Each change is built on a candidate governance and applied only on success.
 use super::{DataObject, Inclusion};
-use crate::governed::contracts::merge_policies;
+use crate::governed::contracts::{base_contract, merge_policies};
 use crate::governed::dataset::merge_bindings;
 use crate::governed::{invalid, AttachmentContext, DatasetSelection, Governance, SourceReference};
 use crate::{Error, Result};
@@ -40,6 +40,24 @@ impl DataObject {
         self.changed();
         Ok(())
     }
+    /// Build an unpublished result from explicit fields and the inputs' governance.
+    /// Each input must have causal references to signed publications. Local edits
+    /// do not become publications. Release an edit first to reference that version.
+    pub fn derive(
+        &self,
+        object_type: &str,
+        group: &str,
+        fields: impl serde::Serialize,
+        inputs: Vec<Inclusion>,
+    ) -> Result<Self> {
+        if self.sources.is_empty() || inputs.iter().any(|input| input.sources.is_empty()) {
+            return Err(invalid("each derived input requires a signed source"));
+        }
+        let mut output = Self::new(object_type, base_contract(&self.governance), group, fields)?;
+        output.include_all(std::iter::once(self.inclusion()?).chain(inputs))?;
+        Ok(output)
+    }
+
     /// Include another admitted input's causal references and every attached policy.
     /// Data assignment stays explicit; the additional source object remains available to its owner.
     pub fn include(&mut self, other: &Self) -> Result<()> {

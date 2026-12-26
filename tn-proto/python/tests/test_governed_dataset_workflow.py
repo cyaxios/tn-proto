@@ -41,7 +41,7 @@ def open_metadata(session, obj, group):
 
 @pytest.fixture
 def workflow():
-    with g.Session(POLICY, groups=["finance", "audit", "policy_revision", "dataset_edition"]) as session:
+    with g.Session(POLICY, groups=["finance", "audit", "policy_revision", "dataset_edition", "default"]) as session:
         dag = g.PolicyDag()
         catalog = g.DatasetCatalog()
         entries = []
@@ -255,3 +255,87 @@ def test_configured_receipt_keeps_exact_dataset_selection(workflow, bound):
     created = session.create({"last_price": 42}, policy, group="finance")
     assert created.object_type == "market.prices"
     assert created.governance.revision_id == policy.revision_id
+
+
+def test_derive_preserves_each_signed_edition_without_copying_its_groups(workflow):
+    session, dag, catalog, entries = workflow
+    a, b = [receive(session, obj, selection) for _, obj, _, selection in entries]
+    ids = [a.snapshot.id, b.snapshot.id]
+    before = (a.revision, b.revision)
+    report = a.derive("market.result", {"difference": 0}, inputs=[b, a, b])
+    assert report.inspect().groups == {"finance": {"difference": 0}}
+    assert report.hidden_groups == [] and report.manifest is None
+    assert report.history == [] and report.has_unreleased_changes
+    assert report.dataset_bindings == a.dataset_bindings + b.dataset_bindings
+    assert [p.revision_id for p in report.policies] == [e[0].id for e in entries]
+    assert [s.object_id for s in report.sources] == ids
+    with pytest.raises(ValueError, match="release"):
+        report.forward()
+    with pytest.raises(tn.UseDenied):
+        report.release(use=approved_use(), to="deepvest", decide=lambda _: False)
+    assert report.history == []
+    result = report.release(
+        use=approved_use(), to="deepvest",
+        decide=lambda ctx: [s.object_id for s in ctx.sources] == ids,
+    )
+    assert not result.carried
+    opened = receive(session, result, use=downstream_use(), decide=lambda ctx: catalog.accepts(ctx, dag))
+    assert opened.inspect().groups == {"finance": {"difference": 0}}
+    assert opened.dataset_bindings == a.dataset_bindings + b.dataset_bindings
+    assert [s.object_id for s in opened.governance.sources] == ids
+    assert (a.revision, b.revision) == before
+    assert a.hidden_groups == b.hidden_groups == ["audit"]
+
+
+def signed_model_output(data, kind, fields, inputs=()):
+    result = data.derive(kind, fields, group="default", inputs=inputs)
+    result.release(
+        use=approved_use(), to="reports",
+        decide=lambda ctx: ctx.destination == "reports" and ctx.object_type == kind,
+    )
+    return result
+
+
+@pytest.mark.parametrize("with_tool", [False, True])
+@pytest.mark.parametrize("carried", [False, True])
+def test_model_reader_admits_only_the_expected_signed_dataset_result(workflow, with_tool, carried):
+    client = pytest.importorskip("tn_llama_client")
+    session, dag, catalog, entries = workflow
+    _, source, record, selection = entries[0]
+    data = receive(session, source, selection)
+    ancestors = {source.id: session.governance(source)}
+    if not carried:
+        # Publish the selection so the resolver can verify the binding on the model input.
+        source = data.release(use=approved_use(), to="model", decide=lambda ctx: ctx.writer == session.did)
+        ancestors[source.id] = session.governance(source)
+    request = client.build_model_request(source, "Explain the total.", approved_use(), destination="reports")
+    digest = client.model_request_digest(request)
+    tools = []
+    if with_tool:
+        tools.append(signed_model_output(data, "compliance.creation.logged", {
+            "run_id": "test", "request_digest": digest, "tool_name": "log",
+            "model_tool_call_id": "call1", "source_object_id": source.id,
+            "source_writer": source.writer, "source_type": source.object_type,
+            "selected_sections": ["finance"], "action": approved_use().operation,
+        }))
+    report = signed_model_output(data, "report.generated", {"total": 100}, tools).snapshot
+    release = client.NativeModelRelease(
+        "test", source.id, report.id, report, [], tuple(t.snapshot for t in tools),
+    )
+    reader = client.NativeOutputReader(
+        session, expected_source=source, expected_writer=session.did, use=approved_use(),
+        destination="reports", catalog=catalog, policy_dag=dag, release_use=approved_use(),
+        decide=lambda ctx: ctx.writer == session.did, carried_policy=carried,
+        expected_source_view=session.governance(source) if carried else None,
+        source_edition_id=record.id if carried else None,
+        resolve_ancestor=None if carried else ancestors.__getitem__,
+        expected_tool_name="log", expected_tool_sections=["finance"],
+        required_tools=["log"] if with_tool else [],
+    )
+    opened = reader.open(release, expected_request_digest=digest if with_tool else None)
+    assert opened.get("total") == 100 and opened.dataset_bindings == [selection.binding]
+    with pytest.raises((ValueError, PermissionError), match="digest|evidence"):
+        reader.open(release, expected_request_digest="sha256:" + "0" * 64)
+    wrong = client.NativeModelRelease("test", entries[1][1].id, report.id, report, [])
+    with pytest.raises(ValueError, match="identities"):
+        reader.open(wrong)

@@ -63,7 +63,7 @@ class HttpTranscript:
         headers = getattr(response, "headers")
         status = getattr(response, "status", None)
         if status is None:
-            status = response.getcode()
+            status = getattr(response, "getcode")()
         self.append_exchange(
             peer=peer,
             direction="response",

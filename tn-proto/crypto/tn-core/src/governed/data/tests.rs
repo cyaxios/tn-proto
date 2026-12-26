@@ -240,3 +240,47 @@ fn list_path_operations_follow_python_list_semantics_and_fail_atomically() {
     assert!(data.reverse_path(&[]).is_err());
     assert_eq!((data.groups().clone(), data.revision()), before);
 }
+
+#[test]
+fn derived_results_keep_signed_sources_without_carrying_unopened_groups() {
+    let c = Carry::new();
+    let source = c.seal(&["keep", "x"], vec![]);
+    let reader = c.reader();
+    let admitted = reader
+        .governance(&source)
+        .unwrap()
+        .authorize("inspect", |_, _| Ok(true))
+        .unwrap();
+    let input = DataObject::from_opened(reader.open(&admitted, ["keep"]).unwrap()).unwrap();
+    let output = input
+        .derive(
+            "report",
+            "result",
+            json!({"count": 1}),
+            vec![input.inclusion().unwrap()],
+        )
+        .unwrap();
+    assert_eq!(input.sources(), output.sources());
+    assert!(output.history().is_empty());
+    assert!(output.has_unreleased_changes());
+    assert!(output
+        .draft("report", json!({}))
+        .unwrap()
+        .carried
+        .is_empty());
+    assert_eq!(output.groups().len(), 1);
+    assert_eq!(output.groups()["result"]["count"], 1);
+    assert_eq!(input.history().len(), 1);
+    let unsigned = DataObject::new("data", input.governance().clone(), "keep", json!({})).unwrap();
+    assert!(unsigned
+        .derive("report", "result", json!({}), vec![])
+        .is_err());
+    assert!(input
+        .derive(
+            "report",
+            "result",
+            json!({}),
+            vec![unsigned.inclusion().unwrap()]
+        )
+        .is_err());
+}
