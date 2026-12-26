@@ -41,6 +41,10 @@ impl PyGovernance {
     fn get<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyAny>> {
         guard(|| codec::to_python(py, self.inner.get(name).unwrap_or(&Value::Null)))
     }
+    /// Return the permitted destinations, or None if there is no destination limit.
+    fn allowed_destinations(&self) -> PyResult<Option<std::collections::BTreeSet<String>>> {
+        guard(|| self.inner.allowed_destinations().map_err(to_py))
+    }
     fn matches_contract(&self, expected: &Self) -> bool {
         self.inner.matches_contract(&expected.inner)
     }

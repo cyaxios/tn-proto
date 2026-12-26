@@ -327,6 +327,15 @@ class NativeOutputReader:
             )
         return output, view, tool_objects
 
+    def _check_destinations(self, result, parents):
+        destinations = result.governance.allowed_destinations()
+        if destinations is not None and self.destination not in destinations:
+            raise PermissionError("recipient is outside the signed destination list")
+        for parent in parents:
+            limit = parent.governance.allowed_destinations()
+            if limit is not None and (destinations is None or not destinations.issubset(limit)):
+                raise PermissionError("publication broadens its input's destination list")
+
     def _verified_tools(self, tool_objects, source_view):
         tool_views = {}
         for tool in tool_objects:
@@ -338,6 +347,7 @@ class NativeOutputReader:
             if set(tool.group_names) != {"default", "tn.agents"}:
                 raise ValueError("native tool publication must contain only default and tn.agents")
             tool_view = self.session.governance(tool)
+            self._check_destinations(tool_view, (source_view,))
             if not self._has_expected_release_context(tool_view):
                 raise PermissionError("signed tool use differs from the expected model operation")
             if not self._has_exact_sources(
@@ -356,6 +366,7 @@ class NativeOutputReader:
         return tool_views
 
     def _verify_lineage(self, view, source_view, tool_views):
+        self._check_destinations(view, (source_view, *tool_views.values()))
         sources = view.governance.sources
         if self.carried_policy:
             if not self._matches_references(sources, (source_view, *tool_views.values())):

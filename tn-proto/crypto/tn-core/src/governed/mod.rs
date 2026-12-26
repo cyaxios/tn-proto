@@ -15,6 +15,7 @@ pub(crate) mod compression;
 mod contracts;
 mod data;
 mod dataset;
+mod destinations;
 mod lineage;
 mod object;
 mod object_json;

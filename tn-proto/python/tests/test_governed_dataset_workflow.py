@@ -306,6 +306,7 @@ def test_model_reader_admits_only_the_expected_signed_dataset_result(workflow, w
     ancestors = {source.id: session.governance(source)}
     if not carried:
         # Publish the selection so the resolver can verify the binding on the model input.
+        data.restrict_destinations(["model", "reports"])
         source = data.release(use=approved_use(), to="model", decide=lambda ctx: ctx.writer == session.did)
         ancestors[source.id] = session.governance(source)
     request = client.build_model_request(source, "Explain the total.", approved_use(), destination="reports")
@@ -334,6 +335,7 @@ def test_model_reader_admits_only_the_expected_signed_dataset_result(workflow, w
     )
     opened = reader.open(release, expected_request_digest=digest if with_tool else None)
     assert opened.get("total") == 100 and opened.dataset_bindings == [selection.binding]
+    assert opened.governance.allowed_destinations() == (None if carried else {"model", "reports"})
     with pytest.raises((ValueError, PermissionError), match="digest|evidence"):
         reader.open(release, expected_request_digest="sha256:" + "0" * 64)
     wrong = client.NativeModelRelease("test", entries[1][1].id, report.id, report, [])

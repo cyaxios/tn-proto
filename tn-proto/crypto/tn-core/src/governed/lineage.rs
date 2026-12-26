@@ -241,10 +241,18 @@ impl<F: FnMut(&str) -> Result<GovernanceView>> Walk<'_, F> {
             .collect();
         let mut roots = BTreeSet::new();
         let mut height = 0;
+        let child = view.governance().allowed_destinations()?;
         for reference in view.governance().source_references()? {
             let parent_id = reference.object_id();
             let parent = self.resolve_parent(parent_id)?;
             verify_parent_reference(&reference, &parent, contracts, &carried)?;
+            if let Some(limit) = parent.governance().allowed_destinations()? {
+                if child.as_ref().is_none_or(|names| !names.is_subset(&limit)) {
+                    return Err(invalid(
+                        "result expands its parent's permitted destinations",
+                    ));
+                }
+            }
             roots.extend(self.visit(&parent, depth + 1)?);
             height = height.max(self.heights[parent_id] + 1);
         }

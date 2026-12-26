@@ -74,11 +74,13 @@ impl Governance {
         if fields.contains_key("policy_revision") {
             super::revision::validate_revision_id(string_field(&fields, "policy_revision")?)?;
         }
-        Ok(Self {
+        let contract = Self {
             governed_by: governed_by.to_owned(),
             fields,
             selected_object_type: None,
-        })
+        };
+        contract.allowed_destinations()?;
+        Ok(contract)
     }
 
     /// Object type selected by the policy loader, including an external authority's policy.

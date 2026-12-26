@@ -284,3 +284,47 @@ fn derived_results_keep_signed_sources_without_carrying_unopened_groups() {
         )
         .is_err());
 }
+
+#[test]
+fn destination_limits_must_be_unambiguous() {
+    let device = crate::DeviceKey::generate();
+    let policy = regional(&device, "eu");
+    for names in [
+        json!(null),
+        json!([]),
+        json!("lab"),
+        json!([null]),
+        json!([""]),
+        json!(["lab", "lab"]),
+        json!([" lab"]),
+        json!(["a\nb"]),
+    ] {
+        let mut fields = policy.fields().clone();
+        fields.insert("allowed_destinations".to_owned(), names);
+        assert!(Governance::from_body(device.did(), fields).is_err());
+    }
+}
+
+#[test]
+fn disjoint_destinations_do_not_partially_merge_contracts() {
+    let key = crate::DeviceKey::generate();
+    let data = |region| DataObject::new("data", regional(&key, region), "data", json!({})).unwrap();
+    let mut left = data("eu");
+    left.restrict_destinations(vec!["internal".into(), "audit".into()])
+        .unwrap();
+    let mut right = data("us");
+    right
+        .restrict_destinations(vec!["external".into()])
+        .unwrap();
+    let before = (left.revision(), left.governance().clone());
+    assert!(left.include(&right).is_err());
+    assert_eq!(before, (left.revision(), left.governance().clone()));
+    assert!(left.governance().for_output([right.governance()]).is_err());
+    left.restrict_destinations(vec!["audit".into(), "external".into()])
+        .unwrap();
+    assert_eq!(
+        left.governance().get("allowed_destinations"),
+        Some(&json!(["audit"]))
+    );
+    assert_eq!(left.policies().unwrap(), vec![regional(&key, "eu")]);
+}

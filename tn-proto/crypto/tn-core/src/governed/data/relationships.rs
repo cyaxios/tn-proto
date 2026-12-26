@@ -3,11 +3,20 @@
 use super::{DataObject, Inclusion};
 use crate::governed::contracts::{base_contract, merge_policies};
 use crate::governed::dataset::merge_bindings;
+use crate::governed::destinations;
 use crate::governed::{invalid, AttachmentContext, DatasetSelection, Governance, SourceReference};
 use crate::{Error, Result};
 use std::collections::HashSet;
 
 impl DataObject {
+    /// Limit releases to the named destinations that every input also permits.
+    pub fn restrict_destinations(&mut self, destinations: Vec<String>) -> Result<()> {
+        self.governance
+            .narrow(Some(destinations::checked(destinations)?))?;
+        self.changed();
+        Ok(())
+    }
+
     /// Receipt has already verified this private accepted selection against the source.
     pub(crate) fn bind_selection(&mut self, selection: &DatasetSelection) -> Result<()> {
         let mut candidate = self.governance.clone();
@@ -35,6 +44,7 @@ impl DataObject {
             });
         }
         let mut candidate = self.governance.clone();
+        candidate.narrow(policy.allowed_destinations()?)?;
         merge_policies(&mut candidate, additional)?;
         self.governance = candidate;
         self.changed();
@@ -68,6 +78,7 @@ impl DataObject {
         Ok(Inclusion {
             policies: self.policies()?,
             bindings: self.dataset_bindings()?,
+            destinations: self.governance.allowed_destinations()?,
             sources: self.sources.clone(),
         })
     }
@@ -79,6 +90,7 @@ impl DataObject {
         let mut known: HashSet<SourceReference> = self.sources.iter().cloned().collect();
         let mut sources = self.sources.clone();
         for input in inputs {
+            candidate.narrow(input.destinations)?;
             policies.extend(input.policies);
             bindings.extend(input.bindings);
             for source in input.sources {

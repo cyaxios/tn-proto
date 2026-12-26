@@ -5,7 +5,8 @@ use serde_json::{json, Map, Value};
 
 /// A contract without the carried lists every successor rewrites.
 pub(super) fn base_contract(policy: &Governance) -> Governance {
-    const CARRIED: [&str; 4] = [
+    const CARRIED: [&str; 5] = [
+        super::destinations::FIELD,
         "attached_policies",
         "source_lineage",
         "release_context",
@@ -72,9 +73,11 @@ impl Governance {
     /// contexts, source objects, or calculation histories.
     pub fn for_output<'g>(&self, others: impl IntoIterator<Item = &'g Governance>) -> Result<Self> {
         let mut output = base_contract(self);
+        output.narrow(self.allowed_destinations()?)?;
         let mut policies = self.policies()?;
         let mut bindings = self.dataset_bindings()?;
         for input in others {
+            output.narrow(input.allowed_destinations()?)?;
             policies.extend(input.policies()?);
             bindings.extend(input.dataset_bindings()?);
         }
@@ -106,6 +109,9 @@ impl Governance {
                     .get("fields")
                     .and_then(Value::as_object)
                     .ok_or_else(|| invalid("attached policy requires fields"))?;
+                if fields.contains_key(super::destinations::FIELD) {
+                    return Err(invalid("destination limits must apply to the whole result"));
+                }
                 if fields.contains_key("attached_policies") {
                     return Err(invalid("attached policy list must be flat"));
                 }

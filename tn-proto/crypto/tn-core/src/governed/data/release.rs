@@ -189,7 +189,8 @@ impl GovernedWriter<'_> {
             destination: release.destination,
             use_context: release.use_context,
         };
-        if !decide(&context)? {
+        let allowed = data.governance().allowed_destinations()?;
+        if allowed.is_some_and(|names| !names.contains(release.destination)) || !decide(&context)? {
             let operation = match release.use_context {
                 Some(use_context) => use_context.operation().to_owned(),
                 None => format!("release:{}", release.purpose),

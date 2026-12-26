@@ -234,6 +234,10 @@ impl PyData {
     fn dataset_bindings(&self) -> PyResult<Vec<PyDatasetBinding>> {
         dataset_bindings(&*self.locked()?)
     }
+    /// Intersect the current and inherited release destinations with this list.
+    fn restrict_destinations(&self, destinations: Vec<String>) -> PyResult<()> {
+        guard(|| self.mutate(|value| value.restrict_destinations(destinations)))
+    }
     fn retain_groups(&self, groups: Vec<String>) -> PyResult<()> {
         guard(|| self.mutate(|data| data.retain_groups(groups)))
     }

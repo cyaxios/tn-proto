@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 pub struct Inclusion {
     policies: Vec<Governance>,
     bindings: Vec<DatasetBinding>,
+    destinations: Option<std::collections::BTreeSet<String>>,
     sources: Vec<SourceReference>,
 }
 
@@ -139,6 +140,7 @@ impl DataObject {
             let inclusion = Inclusion {
                 policies: governance.policies()?,
                 bindings: governance.dataset_bindings()?,
+                destinations: governance.allowed_destinations()?,
                 sources: Vec::new(),
             };
             data.include_all([inclusion])?;
