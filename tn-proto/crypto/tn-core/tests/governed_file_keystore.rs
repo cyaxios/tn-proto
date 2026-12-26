@@ -1,4 +1,4 @@
-#![cfg(all(feature = "fs", feature = "native-jwe", not(target_arch = "wasm32")))]
+#![cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 use base64::Engine;
 use tn_core::governed::{Governance, UseContext};
 use tn_core::providers::*;
@@ -8,7 +8,13 @@ const POLICY: &str = "## hello.message\n### instruction\nRead a greeting.\n### u
 
 #[test]
 fn persisted_btn_and_jwe_reopen_exact_material_and_real_ciphertext() {
-    for cipher in ["btn", "jwe", "hibe"] {
+    for cipher in [
+        "btn",
+        #[cfg(feature = "native-jwe")]
+        "jwe",
+        #[cfg(feature = "hibe")]
+        "hibe",
+    ] {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("keys.json");
         let store = FileKeyStore::create(&path, "hello", &["messages"], cipher).unwrap();

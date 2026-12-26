@@ -1,10 +1,10 @@
 //! Python callback context snapshots and detached state views.
+#[allow(unused_imports)]
+use super::data::*;
 use super::dataset::PyDatasetBinding;
 use super::objects::{PyGovernance, PyObject};
 use super::use_context::PyUseContext;
 use super::{codec, to_py};
-#[allow(unused_imports)]
-use super::data::*;
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::PyBool;
@@ -40,11 +40,19 @@ pub(super) fn policies(data: &DataObject) -> PyResult<Vec<PyGovernance>> {
 }
 pub(super) fn dataset_bindings(data: &DataObject) -> PyResult<Vec<PyDatasetBinding>> {
     data.dataset_bindings()
-        .map(|items| items.into_iter().map(|inner| PyDatasetBinding { inner }).collect())
+        .map(|items| {
+            items
+                .into_iter()
+                .map(|inner| PyDatasetBinding { inner })
+                .collect()
+        })
         .map_err(to_py)
 }
 pub(super) fn hidden_groups(data: &DataObject) -> Vec<String> {
-    data.hidden_groups().into_iter().map(str::to_owned).collect()
+    data.hidden_groups()
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
 }
 pub(super) fn sources(data: &DataObject) -> Vec<PySource> {
     data.sources()

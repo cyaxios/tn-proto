@@ -1,10 +1,10 @@
 //! Mutable governed data bound to a session; Python callbacks see detached snapshots.
+pub(super) use super::contexts::*;
 use super::dataset::PyDatasetBinding;
 use super::objects::{PyGovernance, PyObject};
 use super::use_context::PyUseContext;
-use super::{codec, guard, to_py, GovernedError, SessionClosed};
-pub(super) use super::contexts::*;
 pub(super) use super::workflow::*;
+use super::{codec, guard, to_py, GovernedError, SessionClosed};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use serde_json::Value;
@@ -34,8 +34,10 @@ fn json_list(value: &Bound<'_, PyAny>, refusal: &'static str) -> PyResult<Vec<Va
 /// `tn.governed._views.view`, looked up once per interpreter.
 fn views(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     static VIEW: pyo3::sync::GILOnceCell<Py<PyAny>> = pyo3::sync::GILOnceCell::new();
-    VIEW.get_or_try_init(py, || Ok::<_, PyErr>(py.import("tn.governed._views")?.getattr("view")?.unbind()))
-        .map(|view| view.bind(py))
+    VIEW.get_or_try_init(py, || {
+        Ok::<_, PyErr>(py.import("tn.governed._views")?.getattr("view")?.unbind())
+    })
+    .map(|view| view.bind(py))
 }
 #[pyclass(frozen, module = "tn.governed", name = "DataObject")]
 pub(super) struct PyData {
@@ -86,7 +88,6 @@ impl PyData {
         }
         f(&mut data).map_err(to_py)
     }
-
 }
 #[pymethods]
 impl PyData {
@@ -169,19 +170,27 @@ impl PyData {
         guard(|| {
             session(&self.session)?;
             let groups = codec::fields(groups)?;
-            let default = primary_group.or_else(|| {
-                if groups.contains_key(&self.default_group) {
-                    Some(self.default_group.as_str())
-                } else {
-                    groups.keys().next().map(String::as_str)
-                }
-            }).filter(|name| groups.contains_key(*name))
-              .ok_or_else(|| PyTypeError::new_err("primary_group must name an output group"))?
-              .to_owned();
-            let additional = inputs.unwrap_or_default().iter()
+            let default = primary_group
+                .or_else(|| {
+                    if groups.contains_key(&self.default_group) {
+                        Some(self.default_group.as_str())
+                    } else {
+                        groups.keys().next().map(String::as_str)
+                    }
+                })
+                .filter(|name| groups.contains_key(*name))
+                .ok_or_else(|| PyTypeError::new_err("primary_group must name an output group"))?
+                .to_owned();
+            let additional = inputs
+                .unwrap_or_default()
+                .iter()
                 .map(|input| Ok(input.locked()?.governance().clone()))
                 .collect::<PyResult<Vec<_>>>()?;
-            let policy = self.locked()?.governance().for_output(&additional).map_err(to_py)?;
+            let policy = self
+                .locked()?
+                .governance()
+                .for_output(&additional)
+                .map_err(to_py)?;
             let inner = DataObject::new_with_groups(object_type, policy, groups).map_err(to_py)?;
             Ok(Self::new(inner, self.session.clone(), default))
         })
@@ -298,7 +307,12 @@ impl PyData {
             self.mutate(|data| data.append_path(&keys, value))
         })
     }
-    fn _insert(&self, keys: &Bound<'_, PyAny>, index: isize, value: &Bound<'_, PyAny>) -> PyResult<()> {
+    fn _insert(
+        &self,
+        keys: &Bound<'_, PyAny>,
+        index: isize,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
         guard(|| {
             let keys = path(keys)?;
             let value = codec::to_json(value, 0)?;
@@ -402,7 +416,9 @@ impl PyData {
         })
     }
     #[pyo3(signature=(*, to=None, decide=None, purpose=None, r#use=None, object_type=None))]
-    #[pyo3(text_signature="($self, *, to=None, decide=None, purpose=None, use=None, object_type=None)")]
+    #[pyo3(
+        text_signature = "($self, *, to=None, decide=None, purpose=None, use=None, object_type=None)"
+    )]
     fn release(
         &self,
         py: Python<'_>,

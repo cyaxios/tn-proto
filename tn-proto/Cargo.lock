@@ -695,12 +695,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
-name = "log"
-version = "0.4.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
-
-[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1330,6 +1324,7 @@ dependencies = [
 name = "tn-btn"
 version = "0.0.1"
 dependencies = [
+ "aes",
  "aes-gcm",
  "aes-kw",
  "blake3",
@@ -1348,12 +1343,7 @@ dependencies = [
 name = "tn-btn-py"
 version = "0.0.1"
 dependencies = [
- "base64",
- "ed25519-dalek",
- "hmac",
  "pyo3",
- "serde_json",
- "sha2",
  "tn-btn",
 ]
 
@@ -1372,7 +1362,6 @@ dependencies = [
  "hex",
  "hkdf",
  "hmac",
- "log",
  "rand_core 0.6.4",
  "serde",
  "serde_json",

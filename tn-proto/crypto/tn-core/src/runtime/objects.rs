@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock};
 
 use crate::agents_policy::PolicyDocument;
 use crate::governed::{Governance, GovernedDraft, GovernedObject, GovernedReader, GovernedWriter};
@@ -14,11 +14,7 @@ use crate::governed::{
     AdmissionContext, AttachmentContext, DataObject, DatasetSelection, Incoming, ReleaseContext,
     UseContext,
 };
-
-enum Identity {
-    Owned(Box<DeviceKey>),
-    Shared(Arc<DeviceKey>),
-}
+use crate::providers::RegisterTarget;
 
 /// Create, seal, and read governed objects with configured group material.
 ///
@@ -27,12 +23,13 @@ enum Identity {
 /// Every path signs governed objects and returns their wire bytes.
 pub struct Objects {
     codec: Option<Arc<crate::governed::compression::Codec>>,
-    identity: Identity,
-    groups: BTreeMap<String, Arc<RwLock<GroupState>>>,
+    identity: Arc<dyn crate::PublicationSigner>,
+    session_reader: OnceLock<Arc<GovernedReader>>,
+    access: crate::governed::Access,
+    groups: BTreeMap<String, GroupState>,
     private_groups: BTreeSet<String>,
     policies: Option<PolicyDocument>,
-    registers: ObjectRegisters,
-    register_provider: Option<Arc<dyn crate::providers::RegisterProvider>>,
+    registers: RegisterTarget,
 }
 
 impl Objects {
@@ -40,35 +37,37 @@ impl Objects {
     pub fn from_capabilities(
         identity: crate::providers::ApplicationIdentity,
         keys: crate::providers::KeySet,
-        register_provider: Option<Arc<dyn crate::providers::RegisterProvider>>,
+        registers: Option<RegisterTarget>,
     ) -> Result<Self> {
-        if keys.owner() != identity.did() {
+        if keys.owner() != identity.did() || keys.application() != identity.application() {
             return Err(Error::InvalidConfig(
                 "capabilities belong to another identity".into(),
             ));
         }
         let mut groups = BTreeMap::new();
+        keys.check()?;
         for capability in keys.groups {
             groups.insert(
                 capability.group,
-                Arc::new(RwLock::new(GroupState {
+                GroupState {
+                    reader: capability.reader,
                     cipher: capability.cipher,
-                    hmac_template: crate::indexing::build_hmac_template(&capability.index)?,
-                })),
+                    hmac_template: crate::indexing::build_hmac_template(&capability.index[..])?,
+                },
             );
         }
         Ok(Self {
             codec: crate::governed::compression::Codec::configured()?,
-            identity: Identity::Shared(identity.signer),
+            identity: identity.signer,
+            session_reader: OnceLock::new(),
+            access: keys.access,
             private_groups: groups.keys().cloned().collect(),
             groups,
             policies: None,
-            registers: if register_provider.is_some() {
-                ObjectRegisters::default()
-            } else {
-                ObjectRegisters::from_env()?
+            registers: match registers {
+                Some(target) => target,
+                None => RegisterTarget::Files(ObjectRegisters::from_env()?),
             },
-            register_provider,
         })
     }
 
@@ -97,24 +96,27 @@ impl Objects {
         for name in &names {
             let mut state = tn_btn::PublisherState::setup(tn_btn::Config)?;
             let kit = state.mint()?;
-            let cipher = BtnPublisherCipher::from_state(state).with_reader_kit(&kit.to_bytes())?;
+            let cipher =
+                Arc::new(BtnPublisherCipher::from_state(state).with_reader_kit(&kit.to_bytes())?);
             let index = crate::indexing::derive_group_index_key(&master[..], &namespace, name, 0)?;
             groups.insert(
                 name.clone(),
-                Arc::new(RwLock::new(GroupState {
-                    cipher: Arc::new(cipher),
+                GroupState {
+                    reader: cipher.clone(),
+                    cipher,
                     hmac_template: crate::indexing::build_hmac_template(&index)?,
-                })),
+                },
             );
         }
         Ok(Self {
             codec: crate::governed::compression::Codec::configured()?,
-            identity: Identity::Owned(Box::new(device)),
+            identity: Arc::new(device),
+            session_reader: OnceLock::new(),
             groups,
+            access: crate::governed::Access::default(),
             private_groups: names,
             policies: Some(policies),
-            registers: ObjectRegisters::from_env()?,
-            register_provider: None,
+            registers: RegisterTarget::Files(ObjectRegisters::from_env()?),
         })
     }
 
@@ -129,12 +131,8 @@ impl Objects {
             yaml_dir,
             keystore,
         } = Material::load(yaml_path, &storage)?;
-        let groups = super::cipher_build::build_group_states(
-            &cfg,
-            &master_index_key,
-            &keystore,
-            &storage,
-        )?;
+        let groups =
+            super::cipher_build::build_group_states(&cfg, &master_index_key, &keystore, &storage)?;
         let policies = crate::agents_policy::load_policy_file_with_storage(&yaml_dir, &storage)?;
         let private_groups = cfg
             .groups
@@ -144,12 +142,13 @@ impl Objects {
             .collect();
         Ok(Self {
             codec: crate::governed::compression::Codec::configured()?,
-            identity: Identity::Owned(Box::new(device)),
+            identity: Arc::new(device),
+            session_reader: OnceLock::new(),
             groups,
             private_groups,
+            access: crate::governed::Access::trusted(cfg.trust.writers),
             policies,
-            registers: ObjectRegisters::from_env()?,
-            register_provider: None,
+            registers: RegisterTarget::Files(ObjectRegisters::from_env()?),
         })
     }
 }
@@ -237,7 +236,8 @@ impl Objects {
         S: AsRef<str>,
         F: FnOnce(&AdmissionContext<'_>) -> Result<bool>,
     {
-        self.reader()?.receive(source, operation, groups, decide)
+        self.session_reader()?
+            .receive(source, operation, groups, decide)
     }
     /// Admit a complete use and any exact editions before opening selected data.
     /// Groups the source carries open from their holders; see [`GovernedReader::receive_for`].
@@ -254,7 +254,7 @@ impl Objects {
         S: AsRef<str>,
         F: FnMut(&AdmissionContext<'_>) -> Result<bool>,
     {
-        self.reader()?
+        self.session_reader()?
             .receive_for(source, use_context, groups, selections, decide)
     }
     /// Decide a strict receipt without opening anything; returns the policies the
@@ -272,7 +272,7 @@ impl Objects {
         S: AsRef<str>,
         F: FnMut(&AdmissionContext<'_>) -> Result<bool>,
     {
-        self.reader()?
+        self.session_reader()?
             .admit_for(source, use_context, groups, selections, decide)
     }
     /// Add an authority-approved policy while retaining the existing policy set.
@@ -321,8 +321,7 @@ impl Objects {
     /// Choose this service's optional creation and release registers explicitly.
     #[must_use]
     pub fn with_registers(mut self, registers: ObjectRegisters) -> Self {
-        self.registers = registers;
-        self.register_provider = None;
+        self.registers = RegisterTarget::Files(registers);
         self
     }
     fn record(&self, data: &mut DataObject, action: &str, purpose: &str, destination: &str) {
@@ -331,27 +330,19 @@ impl Objects {
                 .iter()
                 .map(|policy| policy.policy_ref().to_owned())
                 .collect::<Vec<_>>();
-            match (data.snapshot(), self.register_provider.as_ref()) {
-                (Some(object), Some(provider)) => provider
-                    .record(
-                        self.device(),
-                        &crate::providers::RegisterEvent {
-                            action: action.into(),
-                            publication: object.clone(),
-                            purpose: purpose.into(),
-                            destination: destination.into(),
-                            policy_refs: refs,
-                        },
-                    )
+            match (data.snapshot(), &self.registers) {
+                (Some(object), RegisterTarget::Provider(provider)) => provider
+                    .record(&crate::providers::RegisterEvent {
+                        action: action.into(),
+                        publication: object.clone(),
+                        purpose: purpose.into(),
+                        destination: destination.into(),
+                        policy_refs: refs,
+                    })
                     .map(|()| true),
-                (Some(object), None) => self.registers.record(
-                    self.device(),
-                    action,
-                    object,
-                    purpose,
-                    destination,
-                    &refs,
-                ),
+                (Some(object), RegisterTarget::Files(files)) => {
+                    files.record(self.device(), action, object, purpose, destination, &refs)
+                }
                 (None, _) => Err(Error::InvalidConfig(
                     "registration requires a sealed snapshot".into(),
                 )),
@@ -375,11 +366,8 @@ impl Objects {
     {
         self.writer()?.require_groups(groups)
     }
-    fn device(&self) -> &DeviceKey {
-        match &self.identity {
-            Identity::Owned(key) => key,
-            Identity::Shared(key) => key,
-        }
+    fn device(&self) -> &dyn crate::PublicationSigner {
+        self.identity.as_ref()
     }
 
     /// Signing identity for objects created by this context.
@@ -414,29 +402,41 @@ impl Objects {
     /// Index a verified input revision for publication under the output keys.
     /// References require an encrypted store accessible to the output reader.
     pub fn prepare_output_policy(&self, revision: &crate::governed::PolicyRevision) -> Result<()> {
-        if let (Some(codec), Some(group)) = (&self.codec, self.groups.get(crate::governed::GOVERNANCE_GROUP)) {
-            let state = group.read().map_err(|_| Error::InvalidConfig("group state lock poisoned".into()))?;
-            codec.publication(revision, &state.hmac_template)?;
+        if let (Some(codec), Some(group)) = (
+            &self.codec,
+            self.groups.get(crate::governed::GOVERNANCE_GROUP),
+        ) {
+            self.access.check()?;
+            codec.publication(revision, &group.hmac_template)?;
         }
         Ok(())
     }
 
     fn writer(&self) -> Result<GovernedWriter<'_>> {
-        let mut writer = GovernedWriter::new(self.device());
+        let mut writer = GovernedWriter::with_signer(self.device());
+        self.access.check()?;
+        writer.access.clone_from(&self.access);
         writer.codec.clone_from(&self.codec);
         for name in &self.private_groups {
             if let Some(group) = self.groups.get(name) {
-                let state = group
-                    .read()
-                    .map_err(|_| Error::InvalidConfig("group state lock poisoned".into()))?;
                 writer = writer.with_material(
                     name,
-                    Arc::clone(&state.cipher),
-                    state.hmac_template.clone(),
+                    Arc::clone(&group.cipher),
+                    group.hmac_template.clone(),
                 )?;
             }
         }
         Ok(writer)
+    }
+
+    /// Return this context's shared reader. Explicit reader snapshots remain independent.
+    pub fn session_reader(&self) -> Result<Arc<GovernedReader>> {
+        self.access.check()?;
+        if let Some(reader) = self.session_reader.get() {
+            return Ok(reader.clone());
+        }
+        let reader = Arc::new(self.reader()?);
+        Ok(self.session_reader.get_or_init(|| reader).clone())
     }
 
     /// Build a reader from current and retained material in configured groups. It opens only
@@ -453,6 +453,8 @@ impl Objects {
         S: AsRef<str>,
     {
         let mut reader = GovernedReader::new();
+        self.access.check()?;
+        reader.access.clone_from(&self.access);
         reader.codec.clone_from(&self.codec);
         let mut selected = BTreeSet::new();
         for name in names {
@@ -463,12 +465,9 @@ impl Objects {
                 )));
             }
             if let Some(group) = self.groups.get(name) {
-                let state = group
-                    .read()
-                    .map_err(|_| Error::InvalidConfig("group state lock poisoned".into()))?;
                 reader = reader
-                    .with_group(name, Arc::clone(&state.cipher))?
-                    .with_group_index(name, state.hmac_template.clone())?;
+                    .with_group(name, Arc::clone(&group.reader))?
+                    .with_group_index(name, group.hmac_template.clone())?;
             }
         }
         reader.configured_cache()

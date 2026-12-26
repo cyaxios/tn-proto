@@ -30,9 +30,6 @@ impl PyRegisters {
 #[pyclass(frozen, module = "tn.governed", name = "Session")]
 pub(super) struct PySession {
     pub(super) context: Arc<Mutex<Option<Arc<Session>>>>,
-    /// Strict admission needs one reader identity from `governance` or `admit`
-    /// through `open` or `receive`, so the session keeps one reader.
-    reader: Mutex<Option<Arc<GovernedReader>>>,
 }
 
 /// A session handle that does not keep a closed session alive.
@@ -73,20 +70,28 @@ fn configured(
 
 impl PySession {
     /// A configured evaluator's callable, a weak session handle, and the live context.
-    fn evaluator(&self, decide: &Bound<'_, PyAny>) -> PyResult<(Py<PyAny>, WeakSession, Arc<Session>)> {
+    fn evaluator(
+        &self,
+        decide: &Bound<'_, PyAny>,
+    ) -> PyResult<(Py<PyAny>, WeakSession, Arc<Session>)> {
         if !decide.is_callable() {
-            return Err(pyo3::exceptions::PyTypeError::new_err("decide must be callable"));
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "decide must be callable",
+            ));
         }
-        Ok((decide.clone().unbind(), Arc::downgrade(&self.context), self.context()?))
+        Ok((
+            decide.clone().unbind(),
+            Arc::downgrade(&self.context),
+            self.context()?,
+        ))
     }
     fn from_context(context: Objects) -> tn_core::Result<Self> {
         Self::from_session(Session::new(context))
     }
     pub(super) fn from_session(context: Session) -> tn_core::Result<Self> {
-        let reader = context.reader()?;
+        context.session_reader()?;
         Ok(Self {
             context: Arc::new(Mutex::new(Some(Arc::new(context)))),
-            reader: Mutex::new(Some(Arc::new(reader))),
         })
     }
     pub(super) fn context(&self) -> PyResult<Arc<Session>> {
@@ -97,12 +102,7 @@ impl PySession {
             .ok_or_else(|| SessionClosed::new_err("this governed session is closed"))
     }
     pub(super) fn cached_reader(&self) -> PyResult<Arc<GovernedReader>> {
-        self.context()?;
-        self.reader
-            .lock()
-            .map_err(|_| GovernedError::new_err("session reader lock poisoned"))?
-            .clone()
-            .ok_or_else(|| SessionClosed::new_err("this governed session is closed"))
+        self.context()?.session_reader().map_err(to_py)
     }
 }
 
@@ -234,7 +234,9 @@ impl PySession {
     /// Receive under a configured route (purpose alone), a complete use with a
     /// decision, or an admitted route this session made (with a decision).
     #[pyo3(signature=(sealed, *, decide=None, purpose=None, r#use=None, groups=None, selection=None))]
-    #[pyo3(text_signature="($self, sealed, *, decide=None, purpose=None, use=None, groups=None, selection=None)")]
+    #[pyo3(
+        text_signature = "($self, sealed, *, decide=None, purpose=None, use=None, groups=None, selection=None)"
+    )]
     fn receive(
         &self,
         py: Python<'_>,
@@ -248,9 +250,12 @@ impl PySession {
         let type_error = pyo3::exceptions::PyTypeError::new_err;
         if let Ok(admitted) = sealed.extract::<PyRef<'_, super::data::PyAdmittedRoute>>() {
             if purpose.is_some() || r#use.is_some() || groups.is_some() || selection.is_some() {
-                return Err(type_error("an admitted route already fixes its use, groups, and selections"));
+                return Err(type_error(
+                    "an admitted route already fixes its use, groups, and selections",
+                ));
             }
-            let decide = decide.ok_or_else(|| type_error("receiving an admitted route requires decide"))?;
+            let decide =
+                decide.ok_or_else(|| type_error("receiving an admitted route requires decide"))?;
             return super::data::receive_admitted(self, py, &admitted, decide);
         }
         match (decide, r#use) {
@@ -275,7 +280,7 @@ impl PySession {
     /// Decide a strict receipt without opening anything. The returned route holds
     /// the policies the received working copy would hold; `receive` opens it.
     #[pyo3(signature=(sealed, *, r#use, groups, decide, selection=None))]
-    #[pyo3(text_signature="($self, sealed, *, use, groups, decide, selection=None)")]
+    #[pyo3(text_signature = "($self, sealed, *, use, groups, decide, selection=None)")]
     fn admit(
         &self,
         py: Python<'_>,
@@ -288,7 +293,9 @@ impl PySession {
         super::data::admit(self, py, sealed, r#use, groups, selection, decide)
     }
     #[pyo3(signature=(data, *, r#use=None, purpose=None, to=None, decide=None, object_type=None))]
-    #[pyo3(text_signature="($self, data, *, use=None, purpose=None, to=None, decide=None, object_type=None)")]
+    #[pyo3(
+        text_signature = "($self, data, *, use=None, purpose=None, to=None, decide=None, object_type=None)"
+    )]
     fn release(
         &self,
         py: Python<'_>,
@@ -339,10 +346,6 @@ impl PySession {
             .map_err(|_| GovernedError::new_err("session lock poisoned"))?
             .take();
         drop(context);
-        self.reader
-            .lock()
-            .map_err(|_| GovernedError::new_err("session reader lock poisoned"))?
-            .take();
         Ok(())
     }
     fn __enter__(slf: PyRef<'_, Self>) -> PyResult<PyRef<'_, Self>> {
@@ -445,7 +448,9 @@ impl PySession {
             let reader = self.cached_reader()?;
             if let Ok(view) = object.extract::<PyRef<'_, PyGovernanceView>>() {
                 let view = view.inner.clone();
-                return py.allow_threads(|| reader.governance_hash_key(&view)).map_err(to_py);
+                return py
+                    .allow_threads(|| reader.governance_hash_key(&view))
+                    .map_err(to_py);
             }
             let object = object.extract::<PyRef<'_, PyObject>>()?.inner.clone();
             py.allow_threads(|| {

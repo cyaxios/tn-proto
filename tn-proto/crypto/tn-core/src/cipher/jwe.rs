@@ -4,7 +4,7 @@
 //! envelope performs the only outer encoding when it stores those bytes in a
 //! group's `ciphertext` field.
 
-#[cfg(all(feature = "fs", feature = "native-jwe", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "native-jwe", not(target_arch = "wasm32")))]
 mod native {
     use aes_gcm::aead::{AeadInPlace as _, KeyInit as _};
     use aes_gcm::{Aes256Gcm, Nonce, Tag};
@@ -898,13 +898,10 @@ mod native {
     }
 }
 
-#[cfg(all(feature = "fs", feature = "native-jwe", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "native-jwe", not(target_arch = "wasm32")))]
 pub use native::JweCipher;
 
-#[cfg(all(
-    feature = "fs",
-    any(not(feature = "native-jwe"), target_arch = "wasm32")
-))]
+#[cfg(any(not(feature = "native-jwe"), target_arch = "wasm32"))]
 mod unavailable {
     use crate::cipher::GroupCipher;
     use crate::{Error, Result};
@@ -954,8 +951,5 @@ mod unavailable {
     }
 }
 
-#[cfg(all(
-    feature = "fs",
-    any(not(feature = "native-jwe"), target_arch = "wasm32")
-))]
+#[cfg(any(not(feature = "native-jwe"), target_arch = "wasm32"))]
 pub use unavailable::JweCipher;

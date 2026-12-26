@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use super::AdmittedObject;
-use crate::governed::{Governance, GovernedDraft, GovernedObject, SourceReference, UseContext, GOVERNANCE_GROUP};
+use crate::governed::{
+    Governance, GovernedDraft, GovernedObject, SourceReference, UseContext, GOVERNANCE_GROUP,
+};
 use crate::Result;
 
 /// Selected plaintext with its accepted contract and original signed source.

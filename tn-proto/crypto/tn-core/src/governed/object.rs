@@ -15,6 +15,28 @@ use super::{invalid, validate_group, validate_name, GOVERNANCE_GROUP};
 
 /// Nesting limit for whole objects carried inside one another.
 const MAX_CARRIED_DEPTH: usize = 32;
+const MAX_WIRE_BYTES: usize = 128 << 20;
+const MAX_CARRIED_OBJECTS: usize = 4096;
+
+/// Cumulative parsing work for nested signed wire strings within one envelope.
+struct Budget {
+    bytes: usize,
+    objects: usize,
+}
+
+impl Budget {
+    fn charge(&mut self, bytes: usize) -> Result<()> {
+        self.objects = self
+            .objects
+            .checked_sub(1)
+            .ok_or_else(|| invalid("too many carried objects"))?;
+        self.bytes = self
+            .bytes
+            .checked_sub(bytes)
+            .ok_or_else(|| invalid("governed object exceeds byte limit"))?;
+        Ok(())
+    }
+}
 
 /// An integrity-verified governed envelope with its exact transport bytes.
 ///
@@ -33,9 +55,12 @@ pub struct GovernedObject {
 
 impl GovernedObject {
     /// Read and integrity-verify an exact publication from a byte stream.
-    pub fn read(mut source: impl std::io::Read) -> Result<Self> {
+    pub fn read(source: impl std::io::Read) -> Result<Self> {
+        use std::io::Read;
         let mut wire = String::new();
-        source.read_to_string(&mut wire)?;
+        source
+            .take((MAX_WIRE_BYTES + 1) as u64)
+            .read_to_string(&mut wire)?;
         Self::parse(&wire)
     }
     /// Write the retained signed bytes without resealing or serialization.
@@ -53,11 +78,18 @@ impl GovernedObject {
     }
     /// Verify a standalone object or signed emitted row and its governance AAD.
     /// The source is retained unchanged for subsequent forwarding.
+    /// Includes up to 4,096 carried objects, 32 levels deep, and 128 MiB
+    /// total across the outer wire and nested signed wire strings.
     pub fn parse(wire: &str) -> Result<Self> {
-        Self::parse_at(wire, 0)
+        let mut budget = Budget {
+            bytes: MAX_WIRE_BYTES,
+            objects: MAX_CARRIED_OBJECTS + 1,
+        };
+        Self::parse_at(wire, 0, &mut budget)
     }
 
-    fn parse_at(wire: &str, depth: usize) -> Result<Self> {
+    fn parse_at(wire: &str, depth: usize, budget: &mut Budget) -> Result<Self> {
+        budget.charge(wire.len())?;
         if depth > MAX_CARRIED_DEPTH {
             return Err(invalid("carried objects are nested too deeply"));
         }
@@ -71,13 +103,17 @@ impl GovernedObject {
         validate_groups(env, &groups)?;
         verify_envelope(env, &groups, sequence)?;
         let (binding, marker) = parse_labels(env, &groups)?;
+        let carried = carried_objects(env, depth, budget)?;
+        let Value::Object(envelope) = value else {
+            return Err(invalid("envelope must be a JSON object"));
+        };
         Ok(Self {
             wire: Arc::from(wire),
-            envelope: Arc::new(env.clone()),
+            envelope: Arc::new(envelope),
             groups: Arc::new(groups),
             marker: Arc::new(marker),
             binding: Arc::new(binding),
-            carried: Arc::new(carried_objects(env, depth)?),
+            carried: Arc::new(carried),
         })
     }
 
@@ -85,7 +121,6 @@ impl GovernedObject {
     pub fn bound(&self) -> bool {
         self.binding.id == self.verified_header("event_id")
     }
-
 
     /// Whole input objects this object carries because its writer could not open them.
     pub fn carried(&self) -> &[GovernedObject] {
@@ -112,7 +147,12 @@ impl GovernedObject {
         let mut held = std::collections::BTreeSet::new();
         let mut pending = vec![self];
         while let Some(object) = pending.pop() {
-            held.extend(object.group_names().into_iter().filter(|name| *name != GOVERNANCE_GROUP));
+            held.extend(
+                object
+                    .group_names()
+                    .into_iter()
+                    .filter(|name| *name != GOVERNANCE_GROUP),
+            );
             pending.extend(object.carried.iter());
         }
         held
@@ -222,12 +262,19 @@ fn parse_labels(
     }
     let binding = binding::from_labels(env, labels)?;
     let mut marker = Map::new();
-    marker.insert("governed_by".into(), Value::from(binding.governed_by.as_str()));
+    marker.insert(
+        "governed_by".into(),
+        Value::from(binding.governed_by.as_str()),
+    );
     marker.insert("policy".into(), Value::from(binding.policy.as_str()));
     Ok((binding, marker))
 }
 
-fn carried_objects(env: &Map<String, Value>, depth: usize) -> Result<Vec<GovernedObject>> {
+fn carried_objects(
+    env: &Map<String, Value>,
+    depth: usize,
+    budget: &mut Budget,
+) -> Result<Vec<GovernedObject>> {
     let Some(field) = env.get(CARRIED_FIELD) else {
         return Ok(Vec::new());
     };
@@ -242,11 +289,16 @@ fn carried_objects(env: &Map<String, Value>, depth: usize) -> Result<Vec<Governe
         .as_array()
         .filter(|wires| !wires.is_empty())
         .ok_or_else(|| invalid("tn_carried requires a nonempty list"))?;
+    if wires.len() > budget.objects {
+        return Err(invalid("too many carried objects"));
+    }
     wires
         .iter()
         .map(|wire| {
-            let wire = wire.as_str().ok_or_else(|| invalid("carried objects are wire strings"))?;
-            GovernedObject::parse_at(wire, depth + 1)
+            let wire = wire
+                .as_str()
+                .ok_or_else(|| invalid("carried objects are wire strings"))?;
+            GovernedObject::parse_at(wire, depth + 1, budget)
         })
         .collect()
 }
@@ -327,5 +379,30 @@ impl fmt::Debug for GovernedObject {
 impl fmt::Display for GovernedObject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.wire())
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[test]
+    fn cumulative_limits_include_the_outer_object() -> Result<()> {
+        let mut objects = Budget {
+            bytes: MAX_WIRE_BYTES,
+            objects: MAX_CARRIED_OBJECTS + 1,
+        };
+        for _ in 0..=MAX_CARRIED_OBJECTS {
+            objects.charge(1)?;
+        }
+        assert!(objects.charge(1).is_err());
+        let mut bytes = Budget {
+            bytes: MAX_WIRE_BYTES,
+            objects: 3,
+        };
+        bytes.charge(MAX_WIRE_BYTES - 1)?;
+        bytes.charge(1)?;
+        assert!(bytes.charge(1).is_err());
+        Ok(())
     }
 }

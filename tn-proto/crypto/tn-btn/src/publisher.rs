@@ -431,113 +431,14 @@ impl PublisherState {
     /// checks via the `need()` helper.
     #[allow(clippy::too_many_lines)]
     pub fn from_bytes(buf: &[u8]) -> Result<Self> {
-        use crate::wire::{KIND_PUBLISHER_STATE, WIRE_MAGIC, WIRE_VERSION};
-        if buf.len() < 3 {
-            return Err(Error::Malformed {
-                kind: "publisher_state",
-                reason: format!("buffer too short: {} bytes", buf.len()),
-            });
-        }
-        if buf[0] != WIRE_MAGIC {
-            return Err(Error::Malformed {
-                kind: "publisher_state",
-                reason: format!("wrong magic byte {:#x}; expected {WIRE_MAGIC:#x}", buf[0]),
-            });
-        }
-        if buf[1] != WIRE_VERSION {
-            return Err(Error::Malformed {
-                kind: "publisher_state",
-                reason: format!(
-                    "unsupported wire version {}; this build supports {WIRE_VERSION}",
-                    buf[1]
-                ),
-            });
-        }
-        if buf[2] != KIND_PUBLISHER_STATE {
-            return Err(Error::Malformed {
-                kind: "publisher_state",
-                reason: format!(
-                    "wrong kind byte {:#x}; expected {KIND_PUBLISHER_STATE:#x} — \
-                     is this a publisher-state blob?",
-                    buf[2]
-                ),
-            });
-        }
-        let mut p = 3usize;
-        let need = |p: usize, n: usize, buf: &[u8]| -> Result<()> {
-            if p + n > buf.len() {
-                return Err(Error::Malformed {
-                    kind: "publisher_state",
-                    reason: format!(
-                        "short read at offset {p}: need {n} bytes, buffer len {}",
-                        buf.len()
-                    ),
-                });
-            }
-            Ok(())
-        };
-        need(p, 32, buf)?;
-        let mut seed = [0u8; 32];
-        seed.copy_from_slice(&buf[p..p + 32]);
-        p += 32;
-        need(p, 4, buf)?;
-        let epoch = u32::from_be_bytes(
-            buf[p..p + 4]
-                .try_into()
-                .expect("4-byte slice fits [u8; 4]: len checked by need(p, 4, buf)"),
-        );
-        p += 4;
-        need(p, 8, buf)?;
-        let next_leaf = u64::from_be_bytes(
-            buf[p..p + 8]
-                .try_into()
-                .expect("8-byte slice fits [u8; 8]: len checked by need(p, 8, buf)"),
-        );
-        p += 8;
-        need(p, 4, buf)?;
-        let issued_count = u32::from_be_bytes(
-            buf[p..p + 4]
-                .try_into()
-                .expect("4-byte slice fits [u8; 4]: len checked by need(p, 4, buf)"),
-        ) as usize;
-        p += 4;
-        let mut issued = BTreeSet::new();
-        for _ in 0..issued_count {
-            need(p, 8, buf)?;
-            let leaf = u64::from_be_bytes(
-                buf[p..p + 8]
-                    .try_into()
-                    .expect("8-byte slice fits [u8; 8]: len checked by need(p, 8, buf)"),
-            );
-            p += 8;
-            issued.insert(LeafIndex(leaf));
-        }
-        need(p, 4, buf)?;
-        let revoked_count = u32::from_be_bytes(
-            buf[p..p + 4]
-                .try_into()
-                .expect("4-byte slice fits [u8; 4]: len checked by need(p, 4, buf)"),
-        ) as usize;
-        p += 4;
-        let mut revoked = BTreeSet::new();
-        for _ in 0..revoked_count {
-            need(p, 8, buf)?;
-            let leaf = u64::from_be_bytes(
-                buf[p..p + 8]
-                    .try_into()
-                    .expect("8-byte slice fits [u8; 8]: len checked by need(p, 8, buf)"),
-            );
-            p += 8;
-            revoked.insert(LeafIndex(leaf));
-        }
-        if p != buf.len() {
-            return Err(Error::Malformed {
-                kind: "publisher_state",
-                reason: format!("trailing bytes: parsed {p} of {} bytes", buf.len()),
-            });
-        }
-        // Rebuild the cache + publisher_id from the master seed.
-        let master_seed = Zeroizing::new(seed);
+        use crate::wire::{Reader, KIND_PUBLISHER_STATE};
+        let mut wire = Reader::state(buf, "publisher_state", KIND_PUBLISHER_STATE)?;
+        let master_seed = Zeroizing::new(wire.array()?);
+        let epoch = wire.u32()?;
+        let next_leaf = wire.u64()?;
+        let issued = Self::read_leaves(&mut wire)?;
+        let revoked = Self::read_leaves(&mut wire)?;
+        wire.check_fully_consumed()?;
         let publisher_id = derive_publisher_id(&master_seed);
         let node_key_cache = populate_node_cache(&master_seed);
         Ok(Self {
@@ -549,6 +450,14 @@ impl PublisherState {
             revoked,
             next_leaf,
         })
+    }
+
+    fn read_leaves(reader: &mut crate::wire::Reader<'_>) -> Result<BTreeSet<LeafIndex>> {
+        let mut leaves = BTreeSet::new();
+        for _ in 0..reader.u32()? {
+            leaves.insert(LeafIndex(reader.u64()?));
+        }
+        Ok(leaves)
     }
 
     /// Look up a cached primary label for an internal node.

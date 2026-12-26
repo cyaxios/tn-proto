@@ -5,7 +5,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use serde_json::{Map, Value};
 
-use crate::chain::{compute_row_hash, GroupInput, RowHashInput};
+use crate::chain::{compute_row_hash, RowHashInput};
 use crate::signing::signature_from_b64;
 use crate::{DeviceKey, Error, Result};
 
@@ -23,13 +23,7 @@ pub const ENVELOPE_RESERVED: [&str; 9] = [
 ];
 
 /// Ciphertext and authenticated field tokens.
-#[derive(Debug, Clone)]
-pub struct GroupBlock {
-    /// Raw ciphertext bytes (base64-decoded from the wire).
-    pub ciphertext: Vec<u8>,
-    /// Field-name → HMAC index token, as carried on the wire.
-    pub field_hashes: BTreeMap<String, String>,
-}
+pub use crate::chain::GroupInput as GroupBlock;
 
 /// Outcome of [`verify_sealed`]: which of the two integrity checks
 /// passed. Mirrors Python's `valid` dict (`{"signature": …,
@@ -96,18 +90,6 @@ pub fn verify_sealed(
         }
         public_out.insert(k.clone(), v.clone());
     }
-    let groups: BTreeMap<String, GroupInput> = blocks
-        .iter()
-        .map(|(name, b)| {
-            (
-                name.clone(),
-                GroupInput {
-                    ciphertext: b.ciphertext.clone(),
-                    field_hashes: b.field_hashes.clone(),
-                },
-            )
-        })
-        .collect();
 
     let str_of = |key: &str| env.get(key).and_then(Value::as_str).unwrap_or("");
     let expected = compute_row_hash(&RowHashInput {
@@ -118,7 +100,7 @@ pub fn verify_sealed(
         level: str_of("level"),
         prev_hash: str_of("prev_hash"),
         public_fields: &public_out,
-        groups: &groups,
+        groups: blocks,
     });
 
     let row_hash_ok = expected == str_of("row_hash");

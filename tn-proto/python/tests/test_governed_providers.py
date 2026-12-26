@@ -257,3 +257,21 @@ def test_every_documented_provider_class_and_member_is_exposed_by_pyo3():
             expected = [arg.arg for arg in member.args.args + member.args.kwonlyargs if arg.arg not in ("self", "cls")]
             found = [name for name in inspect.signature(actual).parameters if name not in ("self", "cls")]
             assert found == expected, (declaration.name, member.name, found, expected)
+
+
+@pytest.mark.parametrize("wrap", [False, True])
+def test_reassignment_retires_warm_workflows(monkeypatch, wrap):
+    import tn
+
+    monkeypatch.setenv("TN_GOVERNANCE_CACHE", "on")
+    providers, actor, grants, _, request, workflow = setup(wrap=wrap)
+    with providers.session(actor.application, workflows=[workflow]) as session:
+        signed = session.create({"value": 1}, providers.policy(request))
+        assert session.receive(signed, purpose="analysis").get("value") == 1
+        grants.assign(actor, read=["default"], publish=[])
+        with pytest.raises(tn.governed.UseDenied, match="revoked"):
+            session.receive(signed, purpose="analysis")
+        with pytest.raises(tn.governed.UseDenied, match="revoked"):
+            session.create({"value": 2}, providers.policy(request))
+    with providers.session(actor.application, workflows=[workflow]) as fresh:
+        assert fresh.receive(signed, purpose="analysis").get("value") == 1

@@ -46,8 +46,6 @@ use btn_lib::{
     RotationOutcome as RustOutcome,
 };
 
-mod pipeline;
-
 create_exception!(_core, NotEntitled, PyException);
 create_exception!(_core, BtnRuntimeError, PyException);
 
@@ -87,16 +85,6 @@ impl PyPublisherState {
     }
     pub(crate) fn require_inner_mut(&mut self) -> PyResult<&mut RustPubState> {
         self.inner.as_mut().ok_or_else(consumed_err)
-    }
-
-    /// Internal encrypt helper for the pipeline module; bypasses the
-    /// Python bytes conversion.
-    pub(crate) fn encrypt_internal(&self, plaintext: &[u8]) -> PyResult<Vec<u8>> {
-        let inner = self.require_inner()?;
-        inner
-            .encrypt(plaintext)
-            .map(|ct| ct.to_bytes())
-            .map_err(err_to_py)
     }
 }
 
@@ -431,7 +419,6 @@ pub fn populate(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(kit_leaf, m)?)?;
     m.add_function(wrap_pyfunction!(tree_height, m)?)?;
     m.add_function(wrap_pyfunction!(max_leaves, m)?)?;
-    m.add_function(wrap_pyfunction!(pipeline::build_envelope_line, m)?)?;
     m.add("NotEntitled", m.py().get_type::<NotEntitled>())?;
     m.add("BtnRuntimeError", m.py().get_type::<BtnRuntimeError>())?;
     Ok(())

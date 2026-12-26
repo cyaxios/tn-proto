@@ -1,23 +1,18 @@
 //! Canonical envelope serialization.
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
-use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 use crate::Result;
 
-/// A single group's encrypted payload as serialized in the envelope.
-#[derive(Serialize)]
-pub struct GroupPayload {
-    /// Raw ciphertext bytes — serialized as standard base64.
-    #[serde(serialize_with = "ser_b64")]
-    pub ciphertext: Vec<u8>,
-    /// Sorted field-name → HMAC token.
-    pub field_hashes: BTreeMap<String, String>,
-}
+/// The same encrypted group and commitments used by the row hash.
+pub use crate::chain::GroupInput as GroupPayload;
 
-fn ser_b64<S: serde::Serializer>(b: &Vec<u8>, s: S) -> std::result::Result<S::Ok, S::Error> {
+pub(crate) fn ser_b64<S: serde::Serializer>(
+    b: &[u8],
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
     s.serialize_str(&STANDARD.encode(b))
 }
 
@@ -29,7 +24,7 @@ pub struct EnvelopeInput<'a> {
     pub timestamp: &'a str,
     /// UUID v4.
     pub event_id: &'a str,
-    /// Event type (e.g. `order.created`).
+    /// Signed object type.
     pub event_type: &'a str,
     /// Lower-cased level.
     pub level: &'a str,
@@ -66,28 +61,7 @@ const MANDATORY_KEYS: [&str; 9] = [
 pub fn build_envelope(input: EnvelopeInput<'_>) -> Result<String> {
     let mut out = String::with_capacity(512);
     out.push('{');
-
-    // Mandatory scalars — known order, runtime-controlled values
-    // (no JSON-special chars). Write directly.
-    write_safe_string_field(&mut out, "device_identity", input.device_identity);
-    out.push(',');
-    write_safe_string_field(&mut out, "timestamp", input.timestamp);
-    out.push(',');
-    write_safe_string_field(&mut out, "event_id", input.event_id);
-    out.push(',');
-    write_safe_string_field(&mut out, "event_type", input.event_type);
-    out.push(',');
-    write_safe_string_field(&mut out, "level", input.level);
-    out.push(',');
-    // u64 number — itoa-free fast path via std `write!`.
-    use std::fmt::Write as _;
-    write!(out, "\"sequence\":{}", input.sequence).expect("write to String is infallible");
-    out.push(',');
-    write_safe_string_field(&mut out, "prev_hash", input.prev_hash);
-    out.push(',');
-    write_safe_string_field(&mut out, "row_hash", input.row_hash);
-    out.push(',');
-    write_safe_string_field(&mut out, "signature", input.signature_b64);
+    write_header(&mut out, &input);
 
     // public_fields: user-supplied values may contain JSON-special
     // chars in either keys or string values, so delegate per-value
@@ -117,6 +91,28 @@ pub fn build_envelope(input: EnvelopeInput<'_>) -> Result<String> {
     out.push('}');
     out.push('\n');
     Ok(out)
+}
+
+fn write_header(out: &mut String, input: &EnvelopeInput<'_>) {
+    write_safe_string_field(out, "device_identity", input.device_identity);
+    out.push(',');
+    write_safe_string_field(out, "timestamp", input.timestamp);
+    out.push(',');
+    write_safe_string_field(out, "event_id", input.event_id);
+    out.push(',');
+    write_safe_string_field(out, "event_type", input.event_type);
+    out.push(',');
+    write_safe_string_field(out, "level", input.level);
+    out.push(',');
+    // u64 number — itoa-free fast path via std `write!`.
+    use std::fmt::Write as _;
+    write!(out, "\"sequence\":{}", input.sequence).expect("write to String is infallible");
+    out.push(',');
+    write_safe_string_field(out, "prev_hash", input.prev_hash);
+    out.push(',');
+    write_safe_string_field(out, "row_hash", input.row_hash);
+    out.push(',');
+    write_safe_string_field(out, "signature", input.signature_b64);
 }
 
 /// Write a `"key":"value"` pair where both key and value are

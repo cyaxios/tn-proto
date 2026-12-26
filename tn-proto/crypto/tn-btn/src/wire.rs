@@ -97,13 +97,19 @@ impl Writer {
     }
 }
 
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     buf: &'a [u8],
     pos: usize,
     kind: &'static str,
 }
 
 impl<'a> Reader<'a> {
+    pub(crate) fn state(bytes: &'a [u8], name: &'static str, kind: u8) -> Result<Self> {
+        let mut reader = Self::new(bytes, name);
+        read_header(&mut reader, kind)?;
+        Ok(reader)
+    }
+
     fn new(buf: &'a [u8], kind: &'static str) -> Self {
         Self { buf, pos: 0, kind }
     }
@@ -135,21 +141,21 @@ impl<'a> Reader<'a> {
         Ok(v)
     }
 
-    fn u32(&mut self) -> Result<u32> {
+    pub(crate) fn u32(&mut self) -> Result<u32> {
         let s = self.need(4)?;
         let v = u32::from_be_bytes([s[0], s[1], s[2], s[3]]);
         self.pos += 4;
         Ok(v)
     }
 
-    fn u64(&mut self) -> Result<u64> {
+    pub(crate) fn u64(&mut self) -> Result<u64> {
         let s = self.need(8)?;
         let v = u64::from_be_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]);
         self.pos += 8;
         Ok(v)
     }
 
-    fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
+    pub(crate) fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
         let s = self.need(N)?;
         let mut out = [0u8; N];
         out.copy_from_slice(s);
@@ -164,7 +170,7 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
-    fn check_fully_consumed(&self) -> Result<()> {
+    pub(crate) fn check_fully_consumed(&self) -> Result<()> {
         if self.pos != self.buf.len() {
             return Err(Error::Malformed {
                 kind: self.kind,
@@ -270,6 +276,18 @@ fn read_header(r: &mut Reader<'_>, expected_kind: u8) -> Result<()> {
 // ---------------------------------------------------------------------
 
 impl Ciphertext {
+    /// Stable public routing information for ciphertexts under the same recipient cover.
+    #[must_use]
+    pub fn recipient_context(&self) -> Vec<u8> {
+        let mut w = Writer::with_capacity(40 + self.cover.len() * 16);
+        w.bytes(&self.publisher_id);
+        w.u32(self.epoch);
+        for entry in &self.cover {
+            write_subset_label(&mut w, &entry.label);
+        }
+        w.into_vec()
+    }
+
     /// Serialize this ciphertext to bytes.
     ///
     /// Wire layout:

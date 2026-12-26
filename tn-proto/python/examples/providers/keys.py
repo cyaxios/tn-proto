@@ -3,5 +3,6 @@ from tn.providers import LocalKeys
 
 def provision(identity):
     keys = LocalKeys(["default", "policy_revision", "dataset_edition"])
-    keys.assign(identity, read=["default"], publish=["default", "tn.agents", "policy_revision", "dataset_edition"])
+    groups = ["default", "policy_revision", "dataset_edition"]
+    keys.assign(identity, read=groups, publish=[*groups, "tn.agents"])
     return keys

@@ -406,7 +406,33 @@ pub fn parse_policy_text(text: &str, path: &str) -> Result<PolicyDocument> {
         .cloned()
         .unwrap_or_else(|| "tn-agents-policy@v1".to_string());
 
-    let sections = split_event_sections(&body);
+    let per_event = policy_sections(&body, path)?;
+
+    let normalized_document = Arc::new(NormalizedPolicyWitness::new(
+        &version, &schema, per_event, path,
+    )?);
+    let content_hash = normalized_document.content_hash.clone();
+
+    let mut templates: BTreeMap<String, PolicyTemplate> = BTreeMap::new();
+    for event_type in normalized_document.events.keys() {
+        templates.insert(
+            event_type.clone(),
+            PolicyTemplate::from_witness(event_type, normalized_document.clone())?,
+        );
+    }
+
+    Ok(PolicyDocument {
+        templates,
+        version,
+        schema,
+        path: path.to_string(),
+        body: text.to_string(),
+        content_hash,
+    })
+}
+
+fn policy_sections(body: &str, path: &str) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+    let sections = split_event_sections(body);
     let mut per_event: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
 
     for (event_type, section_body) in sections {
@@ -435,28 +461,7 @@ pub fn parse_policy_text(text: &str, path: &str) -> Result<PolicyDocument> {
         }
         per_event.insert(event_type, payload);
     }
-
-    let normalized_document = Arc::new(NormalizedPolicyWitness::new(
-        &version, &schema, per_event, path,
-    )?);
-    let content_hash = normalized_document.content_hash.clone();
-
-    let mut templates: BTreeMap<String, PolicyTemplate> = BTreeMap::new();
-    for event_type in normalized_document.events.keys() {
-        templates.insert(
-            event_type.clone(),
-            PolicyTemplate::from_witness(event_type, normalized_document.clone())?,
-        );
-    }
-
-    Ok(PolicyDocument {
-        templates,
-        version,
-        schema,
-        path: path.to_string(),
-        body: text.to_string(),
-        content_hash,
-    })
+    Ok(per_event)
 }
 
 /// Canonical absolute path for the policy file given a yaml directory.

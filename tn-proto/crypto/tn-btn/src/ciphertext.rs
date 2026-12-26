@@ -4,11 +4,6 @@
 //! wrapping, and AES-GCM body encryption together. The result is a
 //! self-contained [`Ciphertext`] that any entitled [`ReaderKeyset`]
 //! can decrypt without consulting the publisher.
-//!
-//! v0.1 keeps the surface free-function: `encrypt_to_cover` and
-//! `decrypt_with_keyset`. The higher-level `PublisherState` wrapper
-//! will land in a later commit and just orchestrates calls into
-//! these plus revocation bookkeeping.
 
 use crate::crypto::aead::{open, random_nonce, seal, NONCE_LEN};
 use crate::crypto::kw::{unwrap, wrap, WRAPPED_LEN};
@@ -34,8 +29,7 @@ pub struct CoverEntry {
 ///
 /// Self-contained: any reader with an entitled [`ReaderKeyset`] that
 /// matches the `publisher_id` and `epoch` can decrypt without further
-/// publisher state. Wire-format encoding is a follow-on commit; for
-/// now this struct is in-memory only.
+/// publisher state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ciphertext {
     /// Opaque 256-bit publisher identifier. Readers check this matches
@@ -43,12 +37,7 @@ pub struct Ciphertext {
     /// surfaces as `NotEntitled` without any cryptographic work.
     pub publisher_id: [u8; 32],
     /// Epoch counter. Bumped on key rotation. Each ciphertext is
-    /// sealed under exactly one epoch; a kit minted at epoch N
-    /// decrypts ciphertexts at epoch N only. Higher-layer readers
-    /// (`tn.read` and friends) keep every absorbed kit generation
-    /// on disk and walk them in turn — that's how a recipient with
-    /// pre- and post-rotation kits transparently reads both pre-
-    /// and post-rotation entries. Don't delete old kits.
+    /// sealed under exactly one epoch.
     pub epoch: u32,
     /// One entry per subset in the cover.
     pub cover: Vec<CoverEntry>,

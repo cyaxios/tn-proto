@@ -32,20 +32,20 @@ impl PyRegisterEvent {
 }
 #[pyclass(frozen, module = "tn.providers", name = "FileRegisters")]
 pub struct PyFileRegisters {
-    pub inner: Arc<FileRegisters>,
+    pub inner: tn_core::runtime::ObjectRegisters,
 }
 #[pymethods]
 impl PyFileRegisters {
     #[new]
     fn new(registers: &super::super::session::PyRegisters) -> Self {
         Self {
-            inner: Arc::new(FileRegisters::new(registers.inner.clone())),
+            inner: registers.inner.clone(),
         }
     }
 }
 pub struct RegisterBridge(pub Py<PyAny>);
 impl RegisterProvider for RegisterBridge {
-    fn record(&self, _signer: &tn_core::DeviceKey, event: &RegisterEvent) -> tn_core::Result<()> {
+    fn record(&self, event: &RegisterEvent) -> tn_core::Result<()> {
         Python::with_gil(|py| {
             let value = self.0.call_method1(
                 py,

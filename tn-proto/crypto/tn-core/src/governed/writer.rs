@@ -9,7 +9,7 @@ use sha2::Sha256;
 use crate::canonical::canonical_bytes;
 use crate::chain::{compute_row_hash, GroupInput, RowHashInput};
 use crate::cipher::{GroupCipher, PublicationCapability};
-use crate::envelope::{build_envelope, EnvelopeInput, GroupPayload};
+use crate::envelope::{build_envelope, EnvelopeInput};
 use crate::indexing::{build_hmac_template, index_token_with_template};
 use crate::{DeviceKey, Result};
 
@@ -150,9 +150,10 @@ impl PublicationReport {
 /// No logging configuration or filesystem is required. Each call returns an
 /// independently signed object; the caller chooses its transport and storage.
 pub struct GovernedWriter<'a> {
+    pub(crate) access: super::Access,
     #[cfg(feature = "fs")]
     pub(crate) codec: Option<Arc<super::compression::Codec>>,
-    device: &'a DeviceKey,
+    device: &'a dyn crate::PublicationSigner,
     groups: BTreeMap<String, GroupSealer>,
 }
 
@@ -163,8 +164,14 @@ impl<'a> GovernedWriter<'a> {
     }
     /// Use an existing signing identity.
     pub fn new(device: &'a DeviceKey) -> Self {
+        Self::with_signer(device)
+    }
+
+    /// Use a signing capability without requiring its private bytes.
+    pub fn with_signer(device: &'a dyn crate::PublicationSigner) -> Self {
         Self {
             device,
+            access: crate::governed::Access::default(),
             #[cfg(feature = "fs")]
             codec: None,
             groups: BTreeMap::new(),
@@ -260,6 +267,7 @@ impl<'a> GovernedWriter<'a> {
         draft
             .groups
             .insert(GOVERNANCE_GROUP.to_owned(), draft.governance.fields.clone());
+        self.access.check()?;
         self.require_material(&draft)?;
         let binding = Binding {
             id: uuid::Uuid::new_v4().to_string(),
@@ -270,13 +278,16 @@ impl<'a> GovernedWriter<'a> {
             manifest: draft.manifest.clone(),
         };
         let sealed = self.encrypt(&binding, &draft.groups)?;
+        self.access.check()?;
         self.sign(&draft, &binding, sealed)
     }
 
     fn require_material(&self, draft: &GovernedDraft) -> Result<()> {
         for name in draft.groups.keys() {
             if !self.groups.contains_key(name) {
-                return Err(invalid(format!("writer requires cipher material for {name:?}")));
+                return Err(invalid(format!(
+                    "writer requires cipher material for {name:?}"
+                )));
             }
         }
         match &draft.manifest {
@@ -296,20 +307,36 @@ impl<'a> GovernedWriter<'a> {
         let governance = &groups[GOVERNANCE_GROUP];
         let bytes = canonical_bytes(&Value::Object(governance.clone()))?;
         let governance_digest = binding::digest(&bytes);
-        self.encrypt_group(&mut sealed, binding, GOVERNANCE_GROUP, governance, &bytes, Input::Governance)?;
+        self.encrypt_group(
+            &mut sealed,
+            binding,
+            GOVERNANCE_GROUP,
+            governance,
+            &bytes,
+            Input::Governance,
+        )?;
         let mut manifest_digest = None;
         if let Some(name) = &binding.manifest {
             let bytes = canonical_bytes(&Value::Object(groups[name].clone()))?;
-            let input = Input::Manifest { governance_digest: &governance_digest };
+            let input = Input::Manifest {
+                governance_digest: &governance_digest,
+            };
             self.encrypt_group(&mut sealed, binding, name, &groups[name], &bytes, input)?;
             manifest_digest = Some(binding::digest(&bytes));
         }
         let index = &self.groups[GOVERNANCE_GROUP].index;
-        let hash_key = binding::hash_key(index, &binding.id, &governance_digest, manifest_digest.as_deref());
+        let hash_key = binding::hash_key(
+            index,
+            &binding.id,
+            &governance_digest,
+            manifest_digest.as_deref(),
+        );
         for (name, fields) in groups {
             if name != GOVERNANCE_GROUP && !binding.is_manifest(name) {
                 let bytes = canonical_bytes(&Value::Object(fields.clone()))?;
-                let input = Input::Data { hash_key: &hash_key };
+                let input = Input::Data {
+                    hash_key: &hash_key,
+                };
                 self.encrypt_group(&mut sealed, binding, name, fields, &bytes, input)?;
             }
         }
@@ -330,27 +357,46 @@ impl<'a> GovernedWriter<'a> {
         let mut field_hashes = BTreeMap::new();
         #[cfg(feature = "fs")]
         let ciphertext = match &self.codec {
-            Some(codec) => group.encode(codec, binding, name, &aad, fields, plaintext, &mut field_hashes)?,
+            Some(codec) => group.encode(
+                codec,
+                binding,
+                name,
+                &aad,
+                fields,
+                plaintext,
+                &mut field_hashes,
+            )?,
             None => group.cipher.encrypt_with_aad(plaintext, &aad)?,
         };
         #[cfg(not(feature = "fs"))]
         let ciphertext = group.cipher.encrypt_with_aad(plaintext, &aad)?;
         for (field, value) in fields {
             if !field_hashes.contains_key(field) {
-                field_hashes.insert(field.clone(), index_token_with_template(&group.index, field, value)?);
+                field_hashes.insert(
+                    field.clone(),
+                    index_token_with_template(&group.index, field, value)?,
+                );
             }
         }
-        let payload = serde_json::to_string(&GroupPayload {
-            ciphertext: ciphertext.clone(),
-            field_hashes: field_hashes.clone(),
-        })?;
-        sealed.inputs.insert(name.to_owned(), GroupInput { ciphertext, field_hashes });
+        let block = GroupInput {
+            ciphertext,
+            field_hashes,
+        };
+        let payload = serde_json::to_string(&block)?;
+        sealed.inputs.insert(name.to_owned(), block);
         sealed.payloads.insert(name.to_owned(), payload);
-        sealed.labels.insert(name.to_owned(), Value::Object(binding.label(name)));
+        sealed
+            .labels
+            .insert(name.to_owned(), Value::Object(binding.label(name)));
         Ok(())
     }
 
-    fn sign(&self, draft: &GovernedDraft, binding: &Binding, sealed: Sealed) -> Result<GovernedObject> {
+    fn sign(
+        &self,
+        draft: &GovernedDraft,
+        binding: &Binding,
+        sealed: Sealed,
+    ) -> Result<GovernedObject> {
         let public = public_fields(&sealed.labels, &draft.carried)?;
         let timestamp = time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339)
@@ -366,7 +412,8 @@ impl<'a> GovernedWriter<'a> {
             public_fields: &public_hash,
             groups: &sealed.inputs,
         });
-        let signature = crate::signing::signature_b64(&self.device.sign(row_hash.as_bytes()));
+        let signature = crate::signing::signature_b64(&self.device.sign_row(&row_hash)?);
+        self.access.check()?;
         let mut wire = build_envelope(EnvelopeInput {
             device_identity: self.device.did(),
             timestamp: &timestamp,
@@ -388,7 +435,10 @@ impl<'a> GovernedWriter<'a> {
 }
 
 /// Signed public metadata: the labels, and any whole carried input objects.
-fn public_fields(labels: &Map<String, Value>, carried: &[GovernedObject]) -> Result<Map<String, Value>> {
+fn public_fields(
+    labels: &Map<String, Value>,
+    carried: &[GovernedObject],
+) -> Result<Map<String, Value>> {
     let text = |value: &Value| -> Result<Value> {
         String::from_utf8(canonical_bytes(value)?)
             .map(Value::String)
@@ -398,7 +448,10 @@ fn public_fields(labels: &Map<String, Value>, carried: &[GovernedObject]) -> Res
     public.insert("tn_sealed".to_owned(), Value::from(1));
     public.insert("tn_aad".to_owned(), text(&Value::Object(labels.clone()))?);
     if !carried.is_empty() {
-        let wires = carried.iter().map(|object| Value::from(object.wire())).collect();
+        let wires = carried
+            .iter()
+            .map(|object| Value::from(object.wire()))
+            .collect();
         public.insert(CARRIED_FIELD.to_owned(), text(&Value::Array(wires))?);
     }
     Ok(public)
@@ -423,8 +476,23 @@ impl GroupSealer {
             }
         }
         let bytes = codec.encode(
-            name, &binding.governed_by, fields, plaintext, field_hashes, self.cipher.as_ref(),
+            name,
+            &binding.governed_by,
+            fields,
+            plaintext,
+            field_hashes,
+            self.cipher.as_ref(),
         )?;
-        self.cipher.encrypt_with_aad(bytes.as_ref(), aad)
+        let sealed = self.cipher.encrypt_with_aad(bytes.as_ref(), aad)?;
+        if !field_hashes.is_empty() {
+            codec.publish(
+                &binding.governed_by,
+                fields,
+                field_hashes,
+                self.cipher.as_ref(),
+                &sealed,
+            )?;
+        }
+        Ok(sealed)
     }
 }

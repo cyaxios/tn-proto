@@ -1,20 +1,23 @@
 //! Typed provider boundaries for application setup. Protocol operations remain native.
 mod catalog;
-#[cfg(all(feature = "fs", feature = "native-jwe", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 mod file;
 mod governance;
 mod identity;
 mod keys;
+#[cfg(feature = "fs")]
 mod register;
 use crate::governed::Governance;
+#[cfg(feature = "fs")]
 use crate::runtime::{Objects, Session};
 use crate::{Error, Result};
 pub use catalog::*;
-#[cfg(all(feature = "fs", feature = "native-jwe", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 pub use file::FileKeyStore;
 pub use governance::*;
 pub use identity::*;
 pub use keys::*;
+#[cfg(feature = "fs")]
 pub use register::*;
 use std::sync::Arc;
 pub(crate) fn label(value: &str) -> Result<()> {
@@ -40,15 +43,20 @@ pub struct Providers {
     /// Optional accepted dataset edition resolver.
     pub catalog: Option<Arc<dyn CatalogProvider>>,
     /// Optional publication recorder; absent uses environment-configured registers.
-    pub registers: Option<Arc<dyn RegisterProvider>>,
+    #[cfg(feature = "fs")]
+    pub registers: Option<RegisterTarget>,
 }
 impl Providers {
+    #[cfg(feature = "fs")]
     /// Construct an independent session and install live provider decisions for its workflows.
-    pub fn session(
-        &self,
-        application: &str,
-        workflows: &[WorkflowRequest],
-    ) -> Result<Session> {
+    pub fn session(&self, application: &str, workflows: &[WorkflowRequest]) -> Result<Session> {
+        let session = self.open_session(application)?;
+        self.install_routes(&session, application, workflows)?;
+        Ok(session)
+    }
+
+    #[cfg(feature = "fs")]
+    fn open_session(&self, application: &str) -> Result<Session> {
         label(application)?;
         let identity = self.identity.resolve(application)?;
         if identity.application() != application {
@@ -63,7 +71,16 @@ impl Providers {
             ));
         }
         let objects = Objects::from_capabilities(identity, keys, self.registers.clone())?;
-        let session = Session::new(objects);
+        Ok(Session::new(objects))
+    }
+
+    #[cfg(feature = "fs")]
+    fn install_routes(
+        &self,
+        session: &Session,
+        application: &str,
+        workflows: &[WorkflowRequest],
+    ) -> Result<()> {
         for request in workflows {
             request.validate()?;
             if request.input.application() != application
@@ -94,7 +111,7 @@ impl Providers {
         }
         let provider = self.governance.clone();
         session.configure_attach(move |ctx| provider.attach(ctx))?;
-        Ok(session)
+        Ok(())
     }
     /// Resolve the default origination contract for the exact requested use and type.
     pub fn policy(&self, request: &PolicyRequest) -> Result<Governance> {

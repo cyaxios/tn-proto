@@ -13,7 +13,8 @@ use std::sync::{Arc, RwLock};
 pub struct GroupCapability {
     pub(crate) group: String,
     pub(crate) cipher: Arc<dyn GroupCipher>,
-    pub(crate) index: [u8; 32],
+    pub(crate) reader: Arc<dyn GroupCipher>,
+    pub(crate) index: zeroize::Zeroizing<[u8; 32]>,
 }
 impl GroupCapability {
     /// Load HIBE public parameters and assigned reader keys for an identity path.
@@ -39,7 +40,7 @@ impl GroupCapability {
         )
     }
     /// Load real General JSON JWE capabilities using raw X25519 recipient keys.
-    #[cfg(all(feature = "fs", feature = "native-jwe", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "native-jwe", not(target_arch = "wasm32")))]
     pub fn jwe(
         group: &str,
         recipients: &[[u8; 32]],
@@ -69,7 +70,10 @@ impl GroupCapability {
         kits: &[impl AsRef<[u8]>],
         index: [u8; 32],
     ) -> Result<Self> {
-        let cipher = BtnPublisherCipher::from_state_bytes(state)?.with_reader_kits(kits)?;
+        let mut cipher = BtnPublisherCipher::from_state_bytes(state)?;
+        if !kits.is_empty() {
+            cipher = cipher.with_reader_kits(kits)?;
+        }
         Self::new(group, Arc::new(cipher), index)
     }
     /// Construct this typed provider value from explicit native configuration.
@@ -77,8 +81,9 @@ impl GroupCapability {
         crate::governed::validate_group(group)?;
         Ok(Self {
             group: group.into(),
+            reader: cipher.clone(),
             cipher,
-            index,
+            index: zeroize::Zeroizing::new(index),
         })
     }
     /// Return the encrypted group name.
@@ -89,6 +94,8 @@ impl GroupCapability {
 #[derive(Clone)]
 /// Assigned native group capabilities bound to one signing identity.
 pub struct KeySet {
+    application: String,
+    pub(crate) access: crate::governed::Access,
     pub(crate) owner: String,
     pub(crate) groups: Vec<GroupCapability>,
 }
@@ -103,8 +110,22 @@ impl KeySet {
         }
         Ok(Self {
             owner: identity.did().into(),
+            application: identity.application().into(),
+            access: crate::governed::Access::default(),
             groups,
         })
+    }
+    /// Application for which the keys were resolved.
+    pub fn application(&self) -> &str {
+        &self.application
+    }
+    /// Invalidate all sessions and snapshots derived from this assignment.
+    pub fn revoke(&self) {
+        self.access.revoke();
+    }
+    #[cfg(feature = "fs")]
+    pub(crate) fn check(&self) -> Result<()> {
+        self.access.check()
     }
     /// Return the identity DID assigned these capabilities.
     pub fn owner(&self) -> &str {
@@ -123,9 +144,12 @@ pub trait KeyProvider: Send + Sync {
 /// First adapter: explicit assignments of generated BTN group capabilities.
 pub struct LocalKeys {
     material: BTreeMap<String, (GroupCapability, GroupCapability)>,
-    assigned: RwLock<BTreeMap<String, KeySet>>,
+    assigned: RwLock<BTreeMap<(String, String), KeySet>>,
 }
 impl LocalKeys {
+    fn principal(identity: &ApplicationIdentity) -> (String, String) {
+        (identity.application().into(), identity.did().into())
+    }
     /// Generate fresh local capability material for this adapter instance.
     pub fn generate(groups: &[&str]) -> Result<Self> {
         let mut names = BTreeSet::from(["tn.agents"]);
@@ -143,7 +167,7 @@ impl LocalKeys {
             let kit = state.mint()?.to_bytes();
             let mut index = [0u8; 32];
             rand_core::OsRng.fill_bytes(&mut index);
-            let publisher = Arc::new(BtnPublisherCipher::from_state(state).with_reader_kit(&kit)?);
+            let publisher = Arc::new(BtnPublisherCipher::from_state(state));
             let reader = Arc::new(BtnReaderCipher::from_kit_bytes(&kit)?);
             material.insert(
                 name.into(),
@@ -174,17 +198,22 @@ impl LocalKeys {
                 .material
                 .get(name)
                 .ok_or_else(|| Error::InvalidConfig(format!("unknown group {name:?}")))?;
-            selected.push(if publishers.contains(name) {
-                pair.1.clone()
+            let (reader, publisher) = pair;
+            let mut grant = if publishers.contains(name) {
+                publisher.clone()
             } else {
-                pair.0.clone()
-            });
+                reader.clone()
+            };
+            if readers.contains(name) {
+                grant.reader.clone_from(&reader.cipher);
+            }
+            selected.push(grant);
         }
         let keys = KeySet::new(identity, selected)?;
-        self.assigned
-            .write()
-            .map_err(|_| super::lock_error())?
-            .insert(identity.did().into(), keys);
+        let mut assigned = self.assigned.write().map_err(|_| super::lock_error())?;
+        if let Some(old) = assigned.insert(Self::principal(identity), keys) {
+            old.revoke();
+        }
         Ok(())
     }
 }
@@ -194,7 +223,7 @@ impl KeyProvider for LocalKeys {
         self.assigned
             .read()
             .map_err(|_| super::lock_error())?
-            .get(identity.did())
+            .get(&Self::principal(identity))
             .cloned()
             .ok_or_else(|| Error::InvalidConfig("no keys assigned to this identity".into()))
     }

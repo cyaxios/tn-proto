@@ -216,39 +216,7 @@ pub fn materialize_reader_keyset(
             index: leaf.0 >> (tree_height - d_vi),
         };
         // subtree_seed_{v_i} = L_{v_i}(v_i) = G_M(L(v_i))
-        let l_vi = node_key(master_seed, v_i);
-        let t = triple_prg(&l_vi);
-        let mut current_sub_label = Zeroizing::new(t.mid);
-        // current_sub_label = L_{v_i}(v_i). Walk toward leaf.
-
-        for k in 1..=(tree_height - d_vi) {
-            let full_depth_before = d_vi + k - 1;
-            let bit_pos = tree_height - 1 - full_depth_before;
-            let path_goes_right = (leaf.0 >> bit_pos) & 1 == 1;
-
-            let triple = triple_prg(&current_sub_label);
-            let (path_next, sibling_label) = if path_goes_right {
-                (triple.right, triple.left)
-            } else {
-                (triple.left, triple.right)
-            };
-
-            let full_depth_after = d_vi + k;
-            let path_index_after = leaf.0 >> (tree_height - full_depth_after);
-            let sibling_index_after = path_index_after ^ 1;
-            let sibling_node = NodePos {
-                depth: full_depth_after,
-                index: sibling_index_after,
-            };
-
-            path_keys.push(PathKey {
-                outer: v_i,
-                sibling: sibling_node,
-                label: sibling_label,
-            });
-
-            current_sub_label = Zeroizing::new(path_next);
-        }
+        append_path_keys(&mut path_keys, master_seed, leaf, tree_height, v_i);
     }
 
     let fulltree_key = derive_fulltree_key(master_seed);
@@ -257,6 +225,48 @@ pub fn materialize_reader_keyset(
         leaf,
         path_keys,
         fulltree_key,
+    }
+}
+
+fn append_path_keys(
+    path_keys: &mut Vec<PathKey>,
+    master_seed: &[u8; KEY_LEN],
+    leaf: LeafIndex,
+    tree_height: u8,
+    v_i: NodePos,
+) {
+    let l_vi = node_key(master_seed, v_i);
+    let t = triple_prg(&l_vi);
+    let mut current_sub_label = Zeroizing::new(t.mid);
+    // current_sub_label = L_{v_i}(v_i). Walk toward leaf.
+
+    for k in 1..=(tree_height - v_i.depth) {
+        let full_depth_before = v_i.depth + k - 1;
+        let bit_pos = tree_height - 1 - full_depth_before;
+        let path_goes_right = (leaf.0 >> bit_pos) & 1 == 1;
+
+        let triple = triple_prg(&current_sub_label);
+        let (path_next, sibling_label) = if path_goes_right {
+            (triple.right, triple.left)
+        } else {
+            (triple.left, triple.right)
+        };
+
+        let full_depth_after = v_i.depth + k;
+        let path_index_after = leaf.0 >> (tree_height - full_depth_after);
+        let sibling_index_after = path_index_after ^ 1;
+        let sibling_node = NodePos {
+            depth: full_depth_after,
+            index: sibling_index_after,
+        };
+
+        path_keys.push(PathKey {
+            outer: v_i,
+            sibling: sibling_node,
+            label: sibling_label,
+        });
+
+        current_sub_label = Zeroizing::new(path_next);
     }
 }
 

@@ -156,14 +156,21 @@ fn projection_validates_before_removing_plaintext_or_hidden_groups() {
     assert_eq!(released.carried()[0].wire(), original.wire());
     // A reader holding the key opens the group from the carried original, under its governance.
     let carried = objects
-        .receive(released.carried()[0].wire(), "analysis", ["private"], |_| Ok(true))
+        .receive(
+            released.carried()[0].wire(),
+            "analysis",
+            ["private"],
+            |_| Ok(true),
+        )
         .unwrap();
     assert_eq!(carried.group("private").unwrap()["owner"], "Ada");
     // A successor of the successor still carries the original whole. Carrying is
     // per object: the original's signature covers all its groups, so its `data`
     // travels too even though the first successor dropped it from its own output.
     let mut relay = objects
-        .receive(released.wire(), "analysis", Vec::<&str>::new(), |_| Ok(true))
+        .receive(released.wire(), "analysis", Vec::<&str>::new(), |_| {
+            Ok(true)
+        })
         .unwrap();
     assert_eq!(relay.hidden_groups(), ["data", "private"]);
     let second = objects

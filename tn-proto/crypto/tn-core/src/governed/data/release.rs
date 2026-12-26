@@ -15,16 +15,23 @@ impl DataObject {
     pub(crate) fn draft(&self, object_type: &str, release_context: Value) -> Result<GovernedDraft> {
         let mut policy = self.governance.clone();
         if !self.sources.is_empty() {
-            policy.fields.insert("source_lineage".to_owned(), serde_json::to_value(&self.sources)?);
+            policy.fields.insert(
+                "source_lineage".to_owned(),
+                serde_json::to_value(&self.sources)?,
+            );
         }
-        policy.fields.insert("release_context".to_owned(), release_context);
+        policy
+            .fields
+            .insert("release_context".to_owned(), release_context);
         let mut draft = GovernedDraft::new(object_type, policy)?;
         for (name, fields) in &self.groups {
             draft = draft.group(name, fields)?;
         }
         if let Some(name) = &self.manifest {
             if !self.groups.contains_key(name) {
-                return Err(invalid(format!("manifest {name:?} must be an opened business group")));
+                return Err(invalid(format!(
+                    "manifest {name:?} must be an opened business group"
+                )));
             }
             draft = draft.manifest(name)?;
         }
@@ -128,7 +135,12 @@ impl GovernedWriter<'_> {
         if purpose.trim().is_empty() || destination.trim().is_empty() {
             return Err(invalid("release requires purpose and destination"));
         }
-        let release = Release { object_type, purpose, destination, use_context: None };
+        let release = Release {
+            object_type,
+            purpose,
+            destination,
+            use_context: None,
+        };
         self.release_as(data, release, decide)
     }
 
@@ -149,13 +161,23 @@ impl GovernedWriter<'_> {
             return Err(invalid("release requires a destination"));
         }
         let purpose = use_context.purpose();
-        let release = Release { object_type, purpose, destination, use_context: Some(use_context) };
+        let release = Release {
+            object_type,
+            purpose,
+            destination,
+            use_context: Some(use_context),
+        };
         self.release_as(data, release, decide)
     }
 
     /// Ask the application, then sign the successor and retain it as the new version.
     /// A refusal names the use's operation, or `release:<purpose>` without one.
-    fn release_as<F>(&self, data: &mut DataObject, release: Release<'_>, decide: F) -> Result<GovernedObject>
+    fn release_as<F>(
+        &self,
+        data: &mut DataObject,
+        release: Release<'_>,
+        decide: F,
+    ) -> Result<GovernedObject>
     where
         F: FnOnce(&ReleaseContext<'_>) -> Result<bool>,
     {
@@ -175,7 +197,9 @@ impl GovernedWriter<'_> {
             return Err(Error::UseDenied { operation });
         }
         let sealed = self.seal(data.draft(release.object_type, release.context())?)?;
-        let operation = release.use_context.map_or(release.purpose, UseContext::operation);
+        let operation = release
+            .use_context
+            .map_or(release.purpose, UseContext::operation);
         data.record_snapshot(sealed.clone(), operation)?;
         Ok(sealed)
     }

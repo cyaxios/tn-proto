@@ -99,7 +99,9 @@ fn an_application_opens_governance_then_approves_selected_data_use() {
                 .unwrap(),
         )
         .unwrap();
-    let reader = GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap()
+    let reader = GovernedReader::new()
+        .with_governance_index_key(&[1; 32])
+        .unwrap()
         .with_group("tn.agents", rules)
         .unwrap();
     let view = reader.governance(&object).unwrap();
@@ -149,7 +151,9 @@ fn deriving_carries_the_contract_and_references_the_signed_source() {
         )
         .unwrap();
     let original_wire = source.wire().to_owned();
-    let reader = GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap()
+    let reader = GovernedReader::new()
+        .with_governance_index_key(&[1; 32])
+        .unwrap()
         .with_group("tn.agents", rules)
         .unwrap()
         .with_group("default", data)
@@ -190,11 +194,24 @@ fn deriving_carries_the_contract_and_references_the_signed_source() {
     )
     .unwrap();
     // A successor under another contract is a working copy, which keeps the source's.
-    let mut successor =
-        DataObject::new("report.released", output_policy.clone(), "default", json!({"total": 42})).unwrap();
-    successor.include(&DataObject::from_opened(opened.clone()).unwrap()).unwrap();
+    let mut successor = DataObject::new(
+        "report.released",
+        output_policy.clone(),
+        "default",
+        json!({"total": 42}),
+    )
+    .unwrap();
+    successor
+        .include(&DataObject::from_opened(opened.clone()).unwrap())
+        .unwrap();
     let reissued = writer
-        .release(&mut successor, "report.released", "aggregate", "report", |_| Ok(true))
+        .release(
+            &mut successor,
+            "report.released",
+            "aggregate",
+            "report",
+            |_| Ok(true),
+        )
         .unwrap();
     let view = reader.governance(&reissued).unwrap();
     assert_eq!(view.governance().policy_ref(), output_policy.policy_ref());
@@ -203,7 +220,11 @@ fn deriving_carries_the_contract_and_references_the_signed_source() {
         policy.policy_ref()
     );
     assert!(
-        view.governance().policies().unwrap().iter().any(|p| p.policy_ref() == policy.policy_ref()),
+        view.governance()
+            .policies()
+            .unwrap()
+            .iter()
+            .any(|p| p.policy_ref() == policy.policy_ref()),
         "the source contract stays attached"
     );
 }
@@ -317,7 +338,9 @@ fn admission_checks_the_signature_group_binding_and_unique_json() {
     let labels = String::from_utf8(tn_core::canonical::canonical_bytes(&aad).unwrap()).unwrap();
     changed.insert("tn_aad".into(), json!(labels));
     let rebound = GovernedObject::parse(&resign(&mut changed, &device)).unwrap();
-    let reader = GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap()
+    let reader = GovernedReader::new()
+        .with_governance_index_key(&[1; 32])
+        .unwrap()
         .with_group("tn.agents", rules)
         .unwrap();
     assert!(reader.governance(&rebound).is_err());
@@ -346,7 +369,9 @@ fn a_reencrypted_policy_must_match_its_authenticated_reference() {
         .unwrap();
     env["tn.agents"]["ciphertext"] = json!(base64::engine::general_purpose::STANDARD.encode(ct));
     let changed = GovernedObject::parse(&resign(&mut env, &device)).unwrap();
-    let reader = GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap()
+    let reader = GovernedReader::new()
+        .with_governance_index_key(&[1; 32])
+        .unwrap()
         .with_group("tn.agents", rules)
         .unwrap();
     assert!(reader.governance(&changed).is_err());
@@ -376,7 +401,9 @@ fn generations_preserve_historical_exhaust_and_assign_new_access() {
             .unwrap(),
     );
     let current = sample(&device, new_cipher.clone());
-    let old_reader = GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap()
+    let old_reader = GovernedReader::new()
+        .with_governance_index_key(&[1; 32])
+        .unwrap()
         .with_group("tn.agents", old_cipher.clone())
         .unwrap();
     assert_eq!(
@@ -423,7 +450,9 @@ fn reader_preserves_cipher_failures_and_can_try_another_candidate() {
     env["tn.agents"]["ciphertext"] =
         json!(base64::engine::general_purpose::STANDARD.encode(b"invalid BTN frame"));
     let malformed = GovernedObject::parse(&resign(&mut env, &device)).unwrap();
-    let reader = GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap()
+    let reader = GovernedReader::new()
+        .with_governance_index_key(&[1; 32])
+        .unwrap()
         .with_group("tn.agents", cipher())
         .unwrap()
         .with_group("tn.agents", rules)
@@ -436,7 +465,9 @@ fn reader_preserves_cipher_failures_and_can_try_another_candidate() {
         !matches!(error, tn_core::Error::NotEntitled { .. }),
         "cipher failure must preserve its meaning: {error}"
     );
-    let reader = GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap();
+    let reader = GovernedReader::new()
+        .with_governance_index_key(&[1; 32])
+        .unwrap();
     assert!(matches!(
         reader.governance(&object),
         Err(tn_core::Error::NotEntitled { .. })
@@ -458,7 +489,9 @@ fn governed_admission_also_reads_a_signed_chained_envelope() {
     env.insert("level".into(), json!("info"));
     env.insert("run_id".into(), json!("example-run"));
     let row = GovernedObject::parse(&resign(&mut env, &device)).unwrap();
-    assert!(GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap()
+    assert!(GovernedReader::new()
+        .with_governance_index_key(&[1; 32])
+        .unwrap()
         .with_group("tn.agents", rules)
         .unwrap()
         .governance(&row)
@@ -473,7 +506,7 @@ fn governed_admission_also_reads_a_signed_chained_envelope() {
     );
 }
 
-#[cfg(feature = "native-jwe")]
+#[cfg(all(feature = "native-jwe", not(target_arch = "wasm32")))]
 #[test]
 fn the_same_governed_flow_uses_native_jwe_group_material() {
     use tn_core::cipher::jwe::JweCipher;
@@ -500,7 +533,9 @@ fn the_same_governed_flow_uses_native_jwe_group_material() {
                 .unwrap(),
         )
         .unwrap();
-    let reader = GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap()
+    let reader = GovernedReader::new()
+        .with_governance_index_key(&[1; 32])
+        .unwrap()
         .with_group("tn.agents", rules)
         .unwrap()
         .with_group("observations", data)

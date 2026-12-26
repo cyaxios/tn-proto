@@ -107,11 +107,9 @@ impl PyProviders {
                 Err(_) => Arc::new(CatalogBridge(v.unbind())),
             }
         });
-        let registers = registers.map(|v| -> Arc<dyn RegisterProvider> {
-            match v.extract::<PyRef<PyFileRegisters>>() {
-                Ok(c) => c.inner.clone(),
-                Err(_) => Arc::new(RegisterBridge(v.unbind())),
-            }
+        let registers = registers.map(|v| match v.extract::<PyRef<PyFileRegisters>>() {
+            Ok(c) => RegisterTarget::Files(c.inner.clone()),
+            Err(_) => RegisterTarget::Provider(Arc::new(RegisterBridge(v.unbind()))),
         });
         Self {
             inner: Providers {

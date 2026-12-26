@@ -71,6 +71,13 @@ impl PyKeySet {
         })
     }
     #[getter]
+    fn application(&self) -> &str {
+        self.inner.application()
+    }
+    fn revoke(&self) {
+        self.inner.revoke();
+    }
+    #[getter]
     fn owner(&self) -> &str {
         self.inner.owner()
     }

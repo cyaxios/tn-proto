@@ -10,7 +10,11 @@ use crate::governed::{Governance, GovernedObject};
 /// Receive `object`, opening only its `keep` group, and draft its successor.
 fn successor_carries(c: &Carry, object: &GovernedObject) -> Vec<GovernedObject> {
     let reader = c.reader();
-    let admitted = reader.governance(object).unwrap().authorize("inspect", |_, _| Ok(true)).unwrap();
+    let admitted = reader
+        .governance(object)
+        .unwrap()
+        .authorize("inspect", |_, _| Ok(true))
+        .unwrap();
     let data = DataObject::from_opened(reader.open(&admitted, ["keep"]).unwrap()).unwrap();
     let context = json!({"purpose": "research", "destination": "here"});
     data.draft("data", context).unwrap().carried
@@ -39,7 +43,11 @@ fn a_successor_carries_holders_in_the_order_a_reader_resolves_them() {
     let (first, second) = (c.seal(&["x", "z"], vec![]), c.seal(&["g", "x"], vec![]));
     let received = c.seal(&["keep"], vec![first.clone(), second.clone()]);
     let carried = successor_carries(&c, &received);
-    assert_eq!(resolved(&carried, "x"), first.id(), "receipt resolved x to the first holder");
+    assert_eq!(
+        resolved(&carried, "x"),
+        first.id(),
+        "receipt resolved x to the first holder"
+    );
     assert_eq!(resolved(&carried, "g"), second.id());
 }
 
@@ -62,7 +70,11 @@ fn a_nested_holder_stays_carried_when_dropping_it_would_reroute_its_group() {
     let rival = c.seal(&["g", "y"], vec![]);
     let received = c.seal(&["keep"], vec![outer.clone(), inner.clone(), rival.clone()]);
     let carried = successor_carries(&c, &received);
-    assert_eq!(resolved(&carried, "g"), inner.id(), "g keeps the holder receipt chose");
+    assert_eq!(
+        resolved(&carried, "g"),
+        inner.id(),
+        "g keeps the holder receipt chose"
+    );
     assert_eq!(resolved(&carried, "y"), rival.id());
     assert_eq!(ids(&carried), [outer.id(), inner.id(), rival.id()]);
 }
@@ -99,9 +111,8 @@ fn regional(device: &crate::DeviceKey, region: &str) -> Governance {
 #[test]
 fn include_all_matches_repeated_include() {
     let device = crate::DeviceKey::generate();
-    let object = |region| {
-        DataObject::new("data", regional(&device, region), "data", json!({})).unwrap()
-    };
+    let object =
+        |region| DataObject::new("data", regional(&device, region), "data", json!({})).unwrap();
     let others = [object("eu"), object("us"), object("eu"), object("ap")];
     let mut repeated = object("base");
     for other in &others {
@@ -148,19 +159,31 @@ fn a_path_edit_changes_only_its_group_and_a_failed_edit_changes_nothing() {
     let mut data = DataObject::new_with_groups(
         "data",
         regional(&device, "eu"),
-        [("a", json!({"rows": [1, 2], "n": 1})), ("b", json!({"m": 2}))],
+        [
+            ("a", json!({"rows": [1, 2], "n": 1})),
+            ("b", json!({"m": 2})),
+        ],
     )
     .unwrap();
-    data.set_path(&[json!("a"), json!("rows"), json!(1)], json!(5)).unwrap();
-    data.append_path(&[json!("a"), json!("rows")], json!(6)).unwrap();
+    data.set_path(&[json!("a"), json!("rows"), json!(1)], json!(5))
+        .unwrap();
+    data.append_path(&[json!("a"), json!("rows")], json!(6))
+        .unwrap();
     data.delete_path(&[json!("a"), json!("n")]).unwrap();
-    assert_eq!(data.get_path(&[json!("a")]).unwrap(), json!({"rows": [1, 5, 6]}));
+    assert_eq!(
+        data.get_path(&[json!("a")]).unwrap(),
+        json!({"rows": [1, 5, 6]})
+    );
     assert_eq!(data.get_path(&[json!("b"), json!("m")]).unwrap(), json!(2));
     let before = (data.groups().clone(), data.revision());
-    assert!(data.set_path(&[json!("a"), json!("rows"), json!(9)], json!(0)).is_err());
+    assert!(data
+        .set_path(&[json!("a"), json!("rows"), json!(9)], json!(0))
+        .is_err());
     assert!(data.append_path(&[json!("a")], json!(0)).is_err());
     assert!(data.delete_path(&[json!("b"), json!("absent")]).is_err());
-    assert!(data.set_path(&[json!("missing"), json!("x")], json!(0)).is_err());
+    assert!(data
+        .set_path(&[json!("missing"), json!("x")], json!(0))
+        .is_err());
     assert_eq!((data.groups().clone(), data.revision()), before);
 }
 
@@ -173,19 +196,47 @@ fn list_path_operations_follow_python_list_semantics_and_fail_atomically() {
     data.insert_path(&path, -1, json!(9)).unwrap();
     data.insert_path(&path, 99, json!(8)).unwrap();
     assert_eq!(data.get_path(&path).unwrap(), json!([0, 1, 2, 3, 9, 4, 8]));
-    data.slice_path(&path, Some(1), Some(-1), 2, vec![json!("x"), json!("y"), json!("z")], false).unwrap();
-    assert_eq!(data.get_path(&path).unwrap(), json!([0, "x", 2, "y", 9, "z", 8]));
-    data.slice_path(&path, None, None, -3, Vec::new(), true).unwrap();
+    data.slice_path(
+        &path,
+        Some(1),
+        Some(-1),
+        2,
+        vec![json!("x"), json!("y"), json!("z")],
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        data.get_path(&path).unwrap(),
+        json!([0, "x", 2, "y", 9, "z", 8])
+    );
+    data.slice_path(&path, None, None, -3, Vec::new(), true)
+        .unwrap();
     assert_eq!(data.get_path(&path).unwrap(), json!(["x", 2, 9, "z"]));
-    data.slice_path(&path, Some(1), Some(3), 1, vec![json!(7)], false).unwrap();
+    data.slice_path(&path, Some(1), Some(3), 1, vec![json!(7)], false)
+        .unwrap();
     data.extend_path(&path, vec![json!(5), json!(6)]).unwrap();
     data.reverse_path(&path).unwrap();
     assert_eq!(data.get_path(&path).unwrap(), json!([6, 5, "z", 7, "x"]));
-    assert_eq!(data.take_path(&[json!("a"), json!("rows"), json!(0)]).unwrap(), json!(6));
+    assert_eq!(
+        data.take_path(&[json!("a"), json!("rows"), json!(0)])
+            .unwrap(),
+        json!(6)
+    );
     let before = (data.groups().clone(), data.revision());
-    assert!(data.slice_path(&path, None, None, 0, Vec::new(), true).is_err(), "zero step");
-    assert!(data.slice_path(&path, None, None, 2, vec![json!(1)], false).is_err(), "length mismatch");
-    assert!(data.insert_path(&[json!("a")], 0, json!(1)).is_err(), "a group is not a list");
+    assert!(
+        data.slice_path(&path, None, None, 0, Vec::new(), true)
+            .is_err(),
+        "zero step"
+    );
+    assert!(
+        data.slice_path(&path, None, None, 2, vec![json!(1)], false)
+            .is_err(),
+        "length mismatch"
+    );
+    assert!(
+        data.insert_path(&[json!("a")], 0, json!(1)).is_err(),
+        "a group is not a list"
+    );
     assert!(data.reverse_path(&[]).is_err());
     assert_eq!((data.groups().clone(), data.revision()), before);
 }

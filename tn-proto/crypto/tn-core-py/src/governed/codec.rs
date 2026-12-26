@@ -14,11 +14,7 @@ pub(super) fn fields(dict: &Bound<'_, PyDict>) -> PyResult<Map<String, Value>> {
 }
 
 pub(super) fn to_json(value: &Bound<'_, PyAny>, depth: usize) -> PyResult<Value> {
-    if depth > 64 {
-        return Err(PyValueError::new_err(
-            "governed JSON nesting exceeds 64 levels",
-        ));
-    }
+    check_depth(depth)?;
     if value.is_none() {
         return Ok(Value::Null);
     }
@@ -43,14 +39,7 @@ pub(super) fn to_json(value: &Bound<'_, PyAny>, depth: usize) -> PyResult<Value>
         return Ok(Value::String(value.extract()?));
     }
     if let Ok(dict) = value.downcast::<PyDict>() {
-        let mut fields = Map::new();
-        for (key, item) in dict.iter() {
-            let key = key
-                .extract::<String>()
-                .map_err(|_| PyTypeError::new_err("governed JSON keys must be strings"))?;
-            fields.insert(key, to_json(&item, depth + 1)?);
-        }
-        return Ok(Value::Object(fields));
+        return json_fields(dict, depth);
     }
     if let Ok(list) = value.downcast::<PyList>() {
         return list
@@ -69,7 +58,32 @@ pub(super) fn to_json(value: &Bound<'_, PyAny>, depth: usize) -> PyResult<Value>
     Err(PyTypeError::new_err("governed fields require JSON values: null, bool, integer, finite float, string, array, or dict"))
 }
 
+fn json_fields(dict: &Bound<'_, PyDict>, depth: usize) -> PyResult<Value> {
+    let mut fields = Map::new();
+    for (key, item) in dict.iter() {
+        let key = key
+            .extract::<String>()
+            .map_err(|_| PyTypeError::new_err("governed JSON keys must be strings"))?;
+        fields.insert(key, to_json(&item, depth + 1)?);
+    }
+    Ok(Value::Object(fields))
+}
+
+fn check_depth(depth: usize) -> PyResult<()> {
+    if depth > 64 {
+        return Err(PyValueError::new_err(
+            "governed JSON nesting exceeds 64 levels",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn to_python<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
+    python_value(py, value, 0)
+}
+
+fn python_value<'py>(py: Python<'py>, value: &Value, depth: usize) -> PyResult<Bound<'py, PyAny>> {
+    check_depth(depth)?;
     Ok(match value {
         Value::Null => py.None().into_bound(py),
         Value::Bool(v) => v.into_bound_py_any(py)?,
@@ -88,14 +102,14 @@ pub(super) fn to_python<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'
         Value::Array(values) => {
             let list = PyList::empty(py);
             for value in values {
-                list.append(to_python(py, value)?)?;
+                list.append(python_value(py, value, depth + 1)?)?;
             }
             list.into_any()
         }
         Value::Object(fields) => {
             let dict = PyDict::new(py);
             for (key, value) in fields {
-                dict.set_item(key, to_python(py, value)?)?;
+                dict.set_item(key, python_value(py, value, depth + 1)?)?;
             }
             dict.into_any()
         }

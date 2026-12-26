@@ -97,7 +97,9 @@ impl Fixture {
             .unwrap()
     }
     fn reader(&self) -> GovernedReader {
-        GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap()
+        GovernedReader::new()
+            .with_governance_index_key(&[1; 32])
+            .unwrap()
             .with_group("tn.agents", self.governance.clone())
             .unwrap()
             .with_group(POLICY_REVISION_GROUP, self.metadata.clone())
@@ -299,13 +301,22 @@ impl Fixture {
 
     fn business_plaintext(&self, object: &GovernedObject) -> Vec<(String, Value)> {
         let reader = self.reader();
-        let groups: Vec<_> = object.group_names().into_iter().filter(|g| *g != "tn.agents").collect();
+        let groups: Vec<_> = object
+            .group_names()
+            .into_iter()
+            .filter(|g| *g != "tn.agents")
+            .collect();
         let admitted = reader
             .governance(object)
             .unwrap()
             .authorize("inspect", |_, _| Ok(true))
             .unwrap();
-        reader.open(&admitted, &groups).unwrap().into_groups().into_iter().collect()
+        reader
+            .open(&admitted, &groups)
+            .unwrap()
+            .into_groups()
+            .into_iter()
+            .collect()
     }
 }
 
@@ -328,8 +339,12 @@ fn bound_data_aad(label: &Value, binding_id: &str, governance: &[u8]) -> Vec<u8>
     for part in parts {
         mac.update(part);
     }
-    let key = format!("hmac-sha256:v1:{}", hex::encode(mac.finalize().into_bytes()));
-    tn_core::canonical::canonical_bytes(&json!({"label": label, "governance_hash_key": key})).unwrap()
+    let key = format!(
+        "hmac-sha256:v1:{}",
+        hex::encode(mac.finalize().into_bytes())
+    );
+    tn_core::canonical::canonical_bytes(&json!({"label": label, "governance_hash_key": key}))
+        .unwrap()
 }
 
 struct Workflow {
@@ -435,15 +450,36 @@ fn calculated_output_carries_catalog_rules_without_its_operands() {
     // Even a previously published input with a calculation history becomes
     // just its contracts and catalog bindings when computing a new value.
     let policy = view.governance().for_output([view.governance()]).unwrap();
-    let mut value = tn_core::governed::DataObject::new("finance.calculation", policy, "finance",
-        json!({"amount": 51})).unwrap();
-    let result = workflow.fixture.writer().release_for(&mut value, "finance.calculation",
-        &calculation_use(), "recipient", |_| Ok(true)).unwrap();
+    let mut value = tn_core::governed::DataObject::new(
+        "finance.calculation",
+        policy,
+        "finance",
+        json!({"amount": 51}),
+    )
+    .unwrap();
+    let result = workflow
+        .fixture
+        .writer()
+        .release_for(
+            &mut value,
+            "finance.calculation",
+            &calculation_use(),
+            "recipient",
+            |_| Ok(true),
+        )
+        .unwrap();
     let rules = reader.governance(&result).unwrap();
     assert!(rules.governance().get("source_lineage").is_none());
     assert!(result.carried().is_empty());
-    let arrived = reader.receive_for(result.wire(), &calculation_use(), ["finance"], None,
-        |ctx| workflow.catalog.accepts(ctx, &workflow.dag)).unwrap();
+    let arrived = reader
+        .receive_for(
+            result.wire(),
+            &calculation_use(),
+            ["finance"],
+            None,
+            |ctx| workflow.catalog.accepts(ctx, &workflow.dag),
+        )
+        .unwrap();
     assert_eq!(arrived.policies().unwrap(), workflow.policies);
     assert_eq!(arrived.dataset_bindings().unwrap(), workflow.bindings);
     assert_eq!(arrived.group("finance").unwrap()["amount"], json!(51));

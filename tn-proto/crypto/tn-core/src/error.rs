@@ -18,6 +18,9 @@ pub enum Error {
         /// Operation evaluated by the application's policy callback.
         operation: String,
     },
+    /// A session grant or writer constraint forbids the operation.
+    #[error("{0}")]
+    AccessDenied(&'static str),
     /// Configuration value is missing or invalid.
     #[error("invalid configuration: {0}")]
     InvalidConfig(String),

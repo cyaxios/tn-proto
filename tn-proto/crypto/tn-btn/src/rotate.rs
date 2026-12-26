@@ -1,7 +1,9 @@
 //! Rotation primitives: produces a fresh PublisherState and archives the prior one.
 
 use crate::crypto::prg::KEY_LEN;
-use crate::error::{Error, Result};
+#[cfg(test)]
+use crate::error::Error;
+use crate::error::Result;
 use crate::publisher::PublisherState;
 use crate::wire::{KIND_RETIRED_PUBLISHER_STATE, WIRE_MAGIC, WIRE_VERSION};
 use zeroize::Zeroizing;
@@ -64,54 +66,18 @@ impl RetiredPublisherState {
     /// Returns [`Error::Malformed`] for wrong magic/version/kind, short
     /// read, or trailing bytes.
     pub fn from_bytes(buf: &[u8]) -> Result<Self> {
-        const EXPECTED_LEN: usize = 3 + 32 + 32 + 4 + 8;
-        if buf.len() != EXPECTED_LEN {
-            return Err(Error::Malformed {
-                kind: "retired_publisher_state",
-                reason: format!("buffer length {} != expected {EXPECTED_LEN}", buf.len()),
-            });
-        }
-        if buf[0] != WIRE_MAGIC {
-            return Err(Error::Malformed {
-                kind: "retired_publisher_state",
-                reason: format!("wrong magic byte {:#x}; expected {WIRE_MAGIC:#x}", buf[0]),
-            });
-        }
-        if buf[1] != WIRE_VERSION {
-            return Err(Error::Malformed {
-                kind: "retired_publisher_state",
-                reason: format!(
-                    "unsupported wire version {}; this build supports {WIRE_VERSION}",
-                    buf[1]
-                ),
-            });
-        }
-        if buf[2] != KIND_RETIRED_PUBLISHER_STATE {
-            return Err(Error::Malformed {
-                kind: "retired_publisher_state",
-                reason: format!(
-                    "wrong kind byte {:#x}; expected {KIND_RETIRED_PUBLISHER_STATE:#x} \
-                     — did you pass a publisher_state blob?",
-                    buf[2]
-                ),
-            });
-        }
-        let mut seed = [0u8; 32];
-        seed.copy_from_slice(&buf[3..3 + 32]);
-        let mut publisher_id = [0u8; 32];
-        publisher_id.copy_from_slice(&buf[3 + 32..3 + 32 + 32]);
-        let epoch = u32::from_be_bytes(
-            buf[3 + 32 + 32..3 + 32 + 32 + 4]
-                .try_into()
-                .expect("4-byte slice; len checked above"),
-        );
-        let retired_at_unix_secs = u64::from_be_bytes(
-            buf[3 + 32 + 32 + 4..]
-                .try_into()
-                .expect("8-byte slice; len checked above"),
-        );
+        let mut wire = crate::wire::Reader::state(
+            buf,
+            "retired_publisher_state",
+            KIND_RETIRED_PUBLISHER_STATE,
+        )?;
+        let master_seed = Zeroizing::new(wire.array()?);
+        let publisher_id = wire.array()?;
+        let epoch = wire.u32()?;
+        let retired_at_unix_secs = wire.u64()?;
+        wire.check_fully_consumed()?;
         Ok(Self {
-            master_seed: Zeroizing::new(seed),
+            master_seed,
             publisher_id,
             epoch,
             retired_at_unix_secs,

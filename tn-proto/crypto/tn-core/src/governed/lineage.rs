@@ -187,7 +187,11 @@ impl<F: FnMut(&str) -> Result<GovernanceView>> Walk<'_, F> {
 
     /// A catalog selection is the explicit traversal boundary. It authenticates
     /// the origin's complete contract without requiring its creation history.
-    fn verify_origins(&self, view: &GovernanceView, contracts: &[Governance]) -> Result<BTreeSet<String>> {
+    fn verify_origins(
+        &self,
+        view: &GovernanceView,
+        contracts: &[Governance],
+    ) -> Result<BTreeSet<String>> {
         let id = view.object().id();
         let mut roots = BTreeSet::new();
         for binding in self.origins.get(id).into_iter().flatten() {
@@ -266,9 +270,7 @@ impl<F: FnMut(&str) -> Result<GovernanceView>> Walk<'_, F> {
         }
         let parent = Rc::new((self.resolve)(parent_id)?);
         if parent.object().id() != parent_id {
-            return Err(invalid(
-                "lineage resolver returned a different publication",
-            ));
+            return Err(invalid("lineage resolver returned a different publication"));
         }
         self.views.insert(parent_id.to_owned(), Rc::clone(&parent));
         Ok(parent)

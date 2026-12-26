@@ -1,6 +1,7 @@
 //! Persistent, single-application identity and encrypted-group capabilities.
 use super::{ApplicationIdentity, GroupCapability, IdentityProvider, KeyProvider, KeySet};
 use crate::{DeviceKey, Error, Result};
+#[cfg(feature = "native-jwe")]
 use curve25519_dalek::montgomery::MontgomeryPoint;
 use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,7 @@ enum Material {
         publisher: Vec<u8>,
         reader: Vec<u8>,
     },
+    #[cfg(feature = "native-jwe")]
     Jwe {
         private: [u8; 32],
         public: [u8; 32],
@@ -47,6 +49,7 @@ impl Drop for StoredGroup {
                 publisher.zeroize();
                 reader.zeroize();
             }
+            #[cfg(feature = "native-jwe")]
             Material::Jwe { private, .. } => private.zeroize(),
         }
     }
@@ -96,43 +99,7 @@ impl FileKeyStore {
         let device = DeviceKey::generate();
         let mut stored = Vec::new();
         for name in names {
-            let mut index = [0; 32];
-            rand_core::OsRng.fill_bytes(&mut index);
-            let material = if cipher == "btn" {
-                let mut publisher = tn_btn::PublisherState::setup(tn_btn::Config)?;
-                let reader = publisher.mint()?.to_bytes();
-                Material::Btn {
-                    publisher: publisher.to_bytes(),
-                    reader,
-                }
-            } else if cipher == "hibe" {
-                #[cfg(feature = "hibe")]
-                {
-                    let (public, master) = tn_hibe::setup(1, rand_core::OsRng)
-                        .map_err(|e| Error::Cipher(e.to_string()))?;
-                    let target = tn_hibe::Identity::try_from_str_path(name)
-                        .map_err(|e| Error::Cipher(e.to_string()))?;
-                    let reader = tn_hibe::keygen(&public, &master, &target, rand_core::OsRng)
-                        .map_err(|e| Error::Cipher(e.to_string()))?;
-                    Material::Hibe {
-                        public: public.to_bytes(),
-                        reader: reader.to_bytes(),
-                        path: name.into(),
-                    }
-                }
-                #[cfg(not(feature = "hibe"))]
-                return Err(Error::InvalidConfig("HIBE support is disabled".into()));
-            } else {
-                let mut private = [0; 32];
-                rand_core::OsRng.fill_bytes(&mut private);
-                let public = *MontgomeryPoint::mul_base_clamped(private).as_bytes();
-                Material::Jwe { private, public }
-            };
-            stored.push(StoredGroup {
-                name: name.into(),
-                index,
-                material,
-            });
+            stored.push(Self::generate_group(name, cipher)?);
         }
         let document = StoreDocument {
             version: 1,
@@ -141,7 +108,59 @@ impl FileKeyStore {
             groups: stored,
         };
         let store = Self::from_document(path, &document)?;
-        let bytes = Zeroizing::new(serde_json::to_vec_pretty(&document)?);
+        Self::persist(path, &document)?;
+        Ok(store)
+    }
+
+    fn generate_group(name: &str, cipher: &str) -> Result<StoredGroup> {
+        let mut index = [0; 32];
+        rand_core::OsRng.fill_bytes(&mut index);
+        let material = if cipher == "btn" {
+            let mut publisher = tn_btn::PublisherState::setup(tn_btn::Config)?;
+            let reader = publisher.mint()?.to_bytes();
+            Material::Btn {
+                publisher: publisher.to_bytes(),
+                reader,
+            }
+        } else if cipher == "hibe" {
+            #[cfg(feature = "hibe")]
+            {
+                let (public, master) = tn_hibe::setup(1, rand_core::OsRng)
+                    .map_err(|e| Error::Cipher(e.to_string()))?;
+                let target = tn_hibe::Identity::try_from_str_path(name)
+                    .map_err(|e| Error::Cipher(e.to_string()))?;
+                let reader = tn_hibe::keygen(&public, &master, &target, rand_core::OsRng)
+                    .map_err(|e| Error::Cipher(e.to_string()))?;
+                Material::Hibe {
+                    public: public.to_bytes(),
+                    reader: reader.to_bytes(),
+                    path: name.into(),
+                }
+            }
+            #[cfg(not(feature = "hibe"))]
+            return Err(Error::InvalidConfig("HIBE support is disabled".into()));
+        } else {
+            #[cfg(not(feature = "native-jwe"))]
+            return Err(Error::InvalidConfig(
+                "native JWE support is disabled".into(),
+            ));
+            #[cfg(feature = "native-jwe")]
+            {
+                let mut private = [0; 32];
+                rand_core::OsRng.fill_bytes(&mut private);
+                let public = *MontgomeryPoint::mul_base_clamped(private).as_bytes();
+                Material::Jwe { private, public }
+            }
+        };
+        Ok(StoredGroup {
+            name: name.into(),
+            index,
+            material,
+        })
+    }
+
+    fn persist(path: &Path, document: &StoreDocument) -> Result<()> {
+        let bytes = Zeroizing::new(serde_json::to_vec_pretty(document)?);
         if bytes.len() as u64 > MAX_STORE_BYTES {
             return Err(Error::InvalidConfig("keystore exceeds size limit".into()));
         }
@@ -157,7 +176,7 @@ impl FileKeyStore {
         pending
             .persist_noclobber(path)
             .map_err(|error| Error::Io(error.error))?;
-        Ok(store)
+        Ok(())
     }
     /// Load the exact saved identity and grants. Missing or invalid files fail.
     pub fn open(path: &Path) -> Result<Self> {
@@ -182,38 +201,7 @@ impl FileKeyStore {
         let mut capabilities = Vec::new();
         let mut cipher = None;
         for group in &document.groups {
-            let (kind, capability) = match &group.material {
-                #[cfg(feature = "hibe")]
-                Material::Hibe {
-                    public,
-                    reader,
-                    path,
-                } => (
-                    "hibe",
-                    GroupCapability::hibe(
-                        &group.name,
-                        public,
-                        path,
-                        &[reader.clone()],
-                        group.index,
-                    )?,
-                ),
-                Material::Btn { publisher, reader } => (
-                    "btn",
-                    GroupCapability::btn_publisher(&group.name, publisher, &[reader], group.index)?,
-                ),
-                Material::Jwe { private, public } => {
-                    if MontgomeryPoint::mul_base_clamped(*private).as_bytes() != public {
-                        return Err(Error::InvalidConfig(
-                            "JWE public and private keys do not match".into(),
-                        ));
-                    }
-                    (
-                        "jwe",
-                        GroupCapability::jwe(&group.name, &[*public], &[*private], group.index)?,
-                    )
-                }
-            };
+            let (kind, capability) = Self::restore_group(group)?;
             if cipher.is_some_and(|previous| previous != kind) {
                 return Err(Error::InvalidConfig(
                     "file keystore must use one cipher consistently".into(),
@@ -230,6 +218,36 @@ impl FileKeyStore {
             cipher: cipher
                 .ok_or_else(|| Error::InvalidConfig("empty keystore".into()))?
                 .into(),
+        })
+    }
+
+    fn restore_group(group: &StoredGroup) -> Result<(&'static str, GroupCapability)> {
+        Ok(match &group.material {
+            #[cfg(feature = "hibe")]
+            Material::Hibe {
+                public,
+                reader,
+                path,
+            } => (
+                "hibe",
+                GroupCapability::hibe(&group.name, public, path, &[reader.clone()], group.index)?,
+            ),
+            Material::Btn { publisher, reader } => (
+                "btn",
+                GroupCapability::btn_publisher(&group.name, publisher, &[reader], group.index)?,
+            ),
+            #[cfg(feature = "native-jwe")]
+            Material::Jwe { private, public } => {
+                if MontgomeryPoint::mul_base_clamped(*private).as_bytes() != public {
+                    return Err(Error::InvalidConfig(
+                        "JWE public and private keys do not match".into(),
+                    ));
+                }
+                (
+                    "jwe",
+                    GroupCapability::jwe(&group.name, &[*public], &[*private], group.index)?,
+                )
+            }
         })
     }
     /// Path to the saved secret bundle.

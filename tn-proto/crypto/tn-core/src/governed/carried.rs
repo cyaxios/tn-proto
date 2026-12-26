@@ -16,7 +16,8 @@ pub(super) fn unopened_groups(
     while let Some(holder) = pending.pop_front() {
         let mut selected = false;
         for name in holder.group_names() {
-            if name != GOVERNANCE_GROUP && !opened.contains_key(name) && !opaque.contains_key(name) {
+            if name != GOVERNANCE_GROUP && !opened.contains_key(name) && !opaque.contains_key(name)
+            {
                 opaque.insert(name.to_owned(), holder.clone());
                 selected = true;
             }
@@ -64,5 +65,7 @@ fn resolves_to(carried: &[GovernedObject], target: &BTreeMap<&str, &str>) -> boo
         }
         pending.extend(holder.carried().iter().cloned());
     }
-    target.iter().all(|(group, id)| found.get(group).map(String::as_str) == Some(*id))
+    target
+        .iter()
+        .all(|(group, id)| found.get(group).map(String::as_str) == Some(*id))
 }

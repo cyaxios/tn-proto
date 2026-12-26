@@ -2,7 +2,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::governed::{invalid, AdmissionContext, Governance, GovernedObject, UseContext, GOVERNANCE_GROUP};
+use crate::governed::{
+    invalid, AdmissionContext, Governance, GovernedObject, UseContext, GOVERNANCE_GROUP,
+};
 use crate::{Error, Result};
 
 /// The opened contract and its verified source, before business-data admission.
@@ -10,6 +12,7 @@ use crate::{Error, Result};
 pub struct GovernanceView {
     pub(super) object: GovernedObject,
     pub(super) governance: Arc<Governance>,
+    pub(super) origin: Arc<()>,
     pub(super) reader_identity: Arc<()>,
     pub(super) governance_digest: Option<String>,
 }
@@ -67,7 +70,7 @@ impl GovernanceView {
         })
     }
 
-    /// Legacy operation-only admission with verified source context. Use
+    /// Approve an operation for this reader with verified source context. Use
     /// [`Self::accept`] for complete use and immutable selected-group admission.
     pub fn authorize_with<F>(self, operation: &str, decide: F) -> Result<AdmittedObject>
     where
@@ -103,7 +106,8 @@ impl GovernanceView {
         &self.object
     }
 
-    /// Legacy contract-and-operation decision. Use [`Self::accept`] to bind
+    /// Approve an operation for this reader. It can acquire group keys
+    /// after the decision. Use [`Self::accept`] to bind
     /// complete use and selected groups under this reader context.
     /// The callback returns `true` for approval; its errors propagate. Reader
     /// keys remain the separate requirement for opening the admitted groups.
@@ -190,7 +194,12 @@ impl AdmittedObject {
 }
 
 /// Put one complete use and group set to the application; a refusal is `UseDenied`.
-fn ask<F>(view: &GovernanceView, use_context: &UseContext, groups: &[String], decide: F) -> Result<()>
+fn ask<F>(
+    view: &GovernanceView,
+    use_context: &UseContext,
+    groups: &[String],
+    decide: F,
+) -> Result<()>
 where
     F: FnOnce(&AdmissionContext<'_>) -> Result<bool>,
 {

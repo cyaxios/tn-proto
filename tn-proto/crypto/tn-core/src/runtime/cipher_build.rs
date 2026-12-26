@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 #[cfg(feature = "hibe")]
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
@@ -18,7 +18,7 @@ use crate::{Error, Result};
 
 use super::GroupState;
 
-type Groups = BTreeMap<String, Arc<RwLock<GroupState>>>;
+type Groups = BTreeMap<String, GroupState>;
 type BuildCipherResult = Arc<dyn GroupCipher>;
 
 pub(crate) fn build_group_states(
@@ -27,7 +27,7 @@ pub(crate) fn build_group_states(
     keystore: &Path,
     storage: &Arc<dyn crate::storage::Storage>,
 ) -> Result<Groups> {
-    let mut groups: BTreeMap<String, Arc<RwLock<GroupState>>> = BTreeMap::new();
+    let mut groups = Groups::new();
     for (name, spec) in &cfg.groups {
         let index_key = crate::indexing::derive_group_index_key(
             master_index_key,
@@ -38,7 +38,14 @@ pub(crate) fn build_group_states(
 
         let cipher = load_cipher(spec, keystore, name, storage)?;
         let hmac_template = crate::indexing::build_hmac_template(&index_key)?;
-        groups.insert(name.clone(), Arc::new(RwLock::new(GroupState { cipher, hmac_template })));
+        groups.insert(
+            name.clone(),
+            GroupState {
+                reader: cipher.clone(),
+                cipher,
+                hmac_template,
+            },
+        );
     }
     Ok(groups)
 }
@@ -129,27 +136,9 @@ pub(crate) fn load_jwe_reader_private_keys(
         let bytes = storage.read_bytes(&path).map_err(Error::Io)?;
         keys.push(raw_jwe_private_key(bytes, group, &path)?);
     }
-    let prefix = format!("{group}.jwe.mykey.revoked.");
-    let mut archives = storage
-        .list(keystore)
-        .map_err(Error::Io)?
-        .into_iter()
-        .filter(|candidate| {
-            candidate
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(&prefix))
-        })
-        .collect::<Vec<_>>();
-    archives.sort();
-    archives.reverse();
-    for archive in archives {
-        let Ok(bytes) = storage.read_bytes(&archive) else {
-            continue;
-        };
-        if let Ok(key) = raw_jwe_private_key(bytes, group, &archive) {
-            keys.push(key);
-        }
+    for archive in retained(keystore, &format!("{group}.jwe.mykey"), storage)? {
+        let bytes = storage.read_bytes(&archive)?;
+        keys.push(raw_jwe_private_key(bytes, group, &archive)?);
     }
     Ok(keys)
 }
@@ -187,10 +176,7 @@ fn decode_jwe_key(encoded: &str, group: &str, label: &str) -> Result<[u8; 32]> {
     })
 }
 
-/// Storage-aware btn cipher builder. Reads `<group>.btn.state` and
-/// `<group>.btn.mykit` through `storage`; `*.btn.mykit.retired.<epoch>`
-/// and legacy `*.btn.mykit.revoked.<ts>` siblings are discovered through
-/// `Storage::list` and read through the same backend.
+/// Load the publisher state and the current and retained reader kits.
 pub(crate) fn load_btn(
     keystore: &Path,
     group: &str,
@@ -229,9 +215,6 @@ pub(crate) fn load_btn(
 /// `tn-hibe` scheme. `mpk` and `idpath` are required; the rest are optional
 /// (a write-only party holds neither `sk` nor `msk`). Returns the cipher
 /// with no btn admin side-table.
-///
-/// `pub(crate)`: also the hibe candidate loader for the sealed-object
-/// key-bag walk (runtime/seal.rs).
 #[cfg(feature = "hibe")]
 pub(crate) fn build_hibe_cipher_with_storage(
     keystore: &Path,
@@ -263,34 +246,42 @@ pub(crate) fn build_hibe_cipher_with_storage(
     let sk = read_opt(format!("{group}.hibe.sk"))?;
     let msk = read_opt(format!("{group}.hibe.msk"))?;
 
-    let prior_paths: Vec<String> = match read_opt(format!("{group}.hibe.idpath.history"))? {
-        Some(bytes) => {
-            let text = String::from_utf8(bytes).map_err(|_| {
-                Error::InvalidConfig(format!("hibe group {group}: idpath history is not utf-8"))
-            })?;
-            let mut out = Vec::new();
-            let lines: Vec<&str> = text.split('\n').collect();
-            let last = lines.len().saturating_sub(1);
-            for (idx, line) in lines.into_iter().enumerate() {
-                if line.is_empty() && idx == last {
-                    continue;
-                }
-                if line.ends_with('\r') {
-                    return Err(Error::InvalidConfig(format!(
-                        "hibe group {group}: idpath history line {} contains CR",
-                        idx + 1
-                    )));
-                }
-                let id = crate::cipher::hibe::validate_identity_path(line)?;
-                out.push(crate::cipher::hibe::identity_to_path(&id)?);
-            }
-            out
-        }
-        None => Vec::new(),
-    };
+    let prior_paths = historical_paths(group, read_opt(format!("{group}.hibe.idpath.history"))?)?;
+    let prior_sks = historical_secrets(keystore, group, storage)?;
 
-    // Superseded reader keys, newest first (same order the Python loader
-    // uses: reverse-sorted `.previous.<ts>` siblings).
+    let cipher =
+        crate::cipher::hibe::HibeCipher::new(&mpk, &id_path, sk, msk, prior_paths, prior_sks)?;
+    Ok(Arc::new(cipher))
+}
+
+#[cfg(feature = "hibe")]
+fn historical_paths(group: &str, history: Option<Vec<u8>>) -> Result<Vec<String>> {
+    let Some(bytes) = history else {
+        return Ok(Vec::new());
+    };
+    let text = String::from_utf8(bytes).map_err(|_| {
+        Error::InvalidConfig(format!("hibe group {group}: idpath history is not utf-8"))
+    })?;
+    let mut out = Vec::new();
+    for (idx, line) in text.split_terminator('\n').enumerate() {
+        if line.ends_with('\r') {
+            return Err(Error::InvalidConfig(format!(
+                "hibe group {group}: idpath history line {} contains CR",
+                idx + 1
+            )));
+        }
+        let id = crate::cipher::hibe::validate_identity_path(line)?;
+        out.push(crate::cipher::hibe::identity_to_path(&id)?);
+    }
+    Ok(out)
+}
+
+#[cfg(feature = "hibe")]
+fn historical_secrets(
+    keystore: &Path,
+    group: &str,
+    storage: &Arc<dyn crate::storage::Storage>,
+) -> Result<Vec<Vec<u8>>> {
     let prev_prefix = format!("{group}.hibe.sk.previous.");
     let mut prev_paths: Vec<PathBuf> = storage
         .list(keystore)
@@ -308,17 +299,10 @@ pub(crate) fn build_hibe_cipher_with_storage(
     for p in prev_paths {
         prior_sks.push(storage.read_bytes(&p).map_err(Error::Io)?);
     }
-
-    let cipher =
-        crate::cipher::hibe::HibeCipher::new(&mpk, &id_path, sk, msk, prior_paths, prior_sks)?;
-    Ok(Arc::new(cipher))
+    Ok(prior_sks)
 }
 
-/// Storage-aware kit-bytes collection. Mirrors
-/// [`collect_btn_kit_bytes`] but routes the current-kit read through
-/// `storage`. Archived-kit discovery uses `Storage::list`; listing errors
-/// propagate because treating them as "no archived kits" can hide the only
-/// material capable of opening historical rows.
+/// Read the current BTN kit and any retained historical kits.
 pub(crate) fn collect_btn_kit_bytes_with_storage(
     keystore: &Path,
     group: &str,
@@ -331,36 +315,49 @@ pub(crate) fn collect_btn_kit_bytes_with_storage(
         kits.push(storage.read_bytes(&current).map_err(Error::Io)?);
     }
 
-    // Retired + revoked kit discovery: list directory through storage. A
-    // backend with no archived kits must return an empty list; an error here
-    // is load-bearing because old rows may only decrypt with archived kits.
-    let entries = storage.list(keystore).map_err(Error::Io)?;
+    for archive in retained(keystore, &format!("{group}.btn.mykit"), storage)? {
+        kits.push(storage.read_bytes(&archive)?);
+    }
+    Ok(kits)
+}
 
-    let retired_prefix = format!("{group}.btn.mykit.retired.");
-    let revoked_prefix = format!("{group}.btn.mykit.revoked.");
-    let mut retired: Vec<(std::path::PathBuf, u32)> = Vec::new();
-    let mut revoked: Vec<(std::path::PathBuf, u64)> = Vec::new();
-    for path in entries {
-        let Some(name_str) = path.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if let Some(n_str) = name_str.strip_prefix(&retired_prefix) {
-            if let Ok(n) = n_str.parse::<u32>() {
-                retired.push((path, n));
-            }
-        } else if let Some(ts_str) = name_str.strip_prefix(&revoked_prefix) {
-            let ts: u64 = ts_str.parse().unwrap_or(0);
-            revoked.push((path, ts));
+fn retained(
+    keystore: &Path,
+    name: &str,
+    storage: &Arc<dyn crate::storage::Storage>,
+) -> Result<Vec<std::path::PathBuf>> {
+    let prefix = format!("{name}.retired.");
+    let mut files = Vec::new();
+    for path in storage.list(keystore)? {
+        let epoch = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_prefix(&prefix))
+            .and_then(|s| s.parse::<u64>().ok());
+        if let Some(epoch) = epoch {
+            files.push((epoch, path));
         }
     }
-    retired.sort_by_key(|b| std::cmp::Reverse(b.1));
-    for (path, _) in retired {
-        kits.push(storage.read_bytes(&path).map_err(Error::Io)?);
-    }
-    revoked.sort_by_key(|b| std::cmp::Reverse(b.1));
-    for (path, _) in revoked {
-        kits.push(storage.read_bytes(&path).map_err(Error::Io)?);
-    }
+    files.sort_unstable_by_key(|(epoch, _)| std::cmp::Reverse(*epoch));
+    Ok(files.into_iter().map(|(_, path)| path).collect())
+}
 
-    Ok(kits)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn jwe_loads_only_explicitly_retained_private_keys() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let storage: Arc<dyn crate::storage::Storage> = Arc::new(crate::storage::FsStorage::new());
+        std::fs::write(root.join("data.jwe.mykey.revoked.3"), [1; 32])?;
+        let load = || load_jwe_reader_private_keys(root, "data", &storage);
+        assert!(load()?.is_empty());
+        let archived = root.join("data.jwe.mykey.retired.4");
+        std::fs::write(&archived, [2; 32])?;
+        assert_eq!(*load()?[0], [2; 32]);
+        std::fs::write(archived, [2; 31])?;
+        assert!(load().is_err());
+        Ok(())
+    }
 }

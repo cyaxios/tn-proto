@@ -67,7 +67,11 @@ struct PolicyKey([u8; 32]);
 impl PolicyKey {
     fn for_object(object: &GovernedObject) -> Option<Self> {
         let binding = object.binding.as_ref();
-        let tokens = &object.groups.get(GOVERNANCE_GROUP)?.field_hashes;
+        let block = object.groups.get(GOVERNANCE_GROUP)?;
+        let tokens = &block.field_hashes;
+        let revision = tokens.get("policy_revision").map_or("", String::as_str);
+        #[cfg(feature = "fs")]
+        let split = crate::governed::split::Parts::parse(&block.ciphertext).ok()?;
         let mut hash = Sha256::new();
         hash.update(b"tn.reader.policy.v1");
         let mut part = |s: &str| {
@@ -78,15 +82,18 @@ impl PolicyKey {
         part(&binding.governed_by);
         part(&binding.policy);
         part(&binding.object_type);
-        part(tokens.get("policy_revision").map_or("", String::as_str));
+        // A split revision is in the freshly verified binding. Only the
+        // five values from the exact same sealed rule section can be reused.
+        #[cfg(feature = "fs")]
+        let revision = if split.is_some() { "split" } else { revision };
+        part(revision);
         for field in REQUIRED_FIELDS {
             part(tokens.get(field)?);
         }
         #[cfg(feature = "fs")]
-        if let Some(parts) = crate::governed::split::Parts::parse(
-            &object.groups.get(GOVERNANCE_GROUP)?.ciphertext,
-        ).ok()? {
+        if let Some(parts) = split {
             hash.update(b"sealed rules");
+            hash.update((parts.rules.len() as u64).to_be_bytes());
             hash.update(parts.rules);
         }
         Some(Self(hash.finalize().into()))
@@ -289,7 +296,9 @@ impl GovernedReader {
         Ok(self)
     }
 
-    /// Drop cached entries. Existing views retain their own references.
+    /// Drop verified rows and policies for this reader. Existing views retain
+    /// their own references. Catalog and store delivery use a separate, shared
+    /// FIFO of revisions with its own byte and entry budgets and no idle timer.
     /// A load in progress cannot repopulate a cleared cache.
     pub fn clear_governance_cache(&self) {
         if let Some(cache) = &self.cache {
@@ -332,16 +341,18 @@ impl GovernedReader {
 
 #[cfg(feature = "fs")]
 impl GovernanceCacheConfig {
+    pub(crate) fn limits() -> Result<Self> {
+        let mut limits = Self::default();
+        if let Some(mib) = std::env::var_os("TN_GOVERNANCE_CACHE_MIB") {
+            limits.max_bytes = cache_bytes(&mib)?;
+        }
+        Ok(limits)
+    }
+
     pub(crate) fn configured() -> Result<Option<Self>> {
         match std::env::var("TN_GOVERNANCE_CACHE").as_deref() {
             Err(std::env::VarError::NotPresent) | Ok("" | "0" | "off") => Ok(None),
-            Ok("1" | "on") => {
-                let mut limits = GovernanceCacheConfig::default();
-                if let Some(mib) = std::env::var_os("TN_GOVERNANCE_CACHE_MIB") {
-                    limits.max_bytes = cache_bytes(&mib)?;
-                }
-                Ok(Some(limits))
-            }
+            Ok("1" | "on") => Self::limits().map(Some),
             _ => Err(invalid("TN_GOVERNANCE_CACHE must be on or off")),
         }
     }

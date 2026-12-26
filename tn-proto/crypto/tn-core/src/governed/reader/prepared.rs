@@ -18,8 +18,18 @@ pub(super) struct Keys<'a> {
 }
 
 impl<'a> Keys<'a> {
-    pub(super) fn new(reader: &'a GovernedReader, view: &'a GovernanceView, supplied: Option<&'a str>) -> Self {
-        Self { reader, view, supplied, hash_key: None, manifest: None }
+    pub(super) fn new(
+        reader: &'a GovernedReader,
+        view: &'a GovernanceView,
+        supplied: Option<&'a str>,
+    ) -> Self {
+        Self {
+            reader,
+            view,
+            supplied,
+            hash_key: None,
+            manifest: None,
+        }
     }
 
     /// Decrypt one selected group under its AAD.
@@ -30,7 +40,12 @@ impl<'a> Keys<'a> {
             return Ok(self.manifest()?.0.clone());
         }
         let hash_key = self.hash_key()?;
-        let aad = bound.aad(name, Input::Data { hash_key: &hash_key })?;
+        let aad = bound.aad(
+            name,
+            Input::Data {
+                hash_key: &hash_key,
+            },
+        )?;
         Ok(self.reader.decrypt(&view.object, name, &aad)?.0)
     }
 
@@ -39,8 +54,16 @@ impl<'a> Keys<'a> {
         if self.manifest.is_none() {
             let object = &self.view.object;
             let bound = object.binding.as_ref();
-            let name = bound.manifest.as_deref().expect("asked only when a manifest is designated");
-            let aad = bound.aad(name, Input::Manifest { governance_digest: self.view.digest()? })?;
+            let name = bound
+                .manifest
+                .as_deref()
+                .expect("asked only when a manifest is designated");
+            let aad = bound.aad(
+                name,
+                Input::Manifest {
+                    governance_digest: self.view.digest()?,
+                },
+            )?;
             self.manifest = Some(self.reader.decrypt(object, name, &aad)?);
         }
         Ok(self.manifest.as_ref().expect("decrypted above"))
@@ -53,7 +76,9 @@ impl<'a> Keys<'a> {
             let derived = self.derive()?;
             if let Some(supplied) = self.supplied {
                 if !bool::from(supplied.as_bytes().ct_eq(derived.as_bytes())) {
-                    return Err(invalid("the governance hash key does not name this object's governance"));
+                    return Err(invalid(
+                        "the governance hash key does not name this object's governance",
+                    ));
                 }
             }
             self.hash_key = Some(derived);
@@ -73,6 +98,11 @@ impl<'a> Keys<'a> {
             Some(_) => Some(binding::digest(&self.manifest()?.1)),
             None => None,
         };
-        Ok(binding::hash_key(index, &bound.id, view.digest()?, manifest_digest.as_deref()))
+        Ok(binding::hash_key(
+            index,
+            &bound.id,
+            view.digest()?,
+            manifest_digest.as_deref(),
+        ))
     }
 }

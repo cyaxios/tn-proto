@@ -321,27 +321,24 @@ impl PyDatasetCatalog {
             let accepted = Arc::clone(&*self.lock()?);
             let dag = dag.snapshot()?;
             let mut failure = None;
-            let result = accepted
-                .prepare(edition.inner.clone(), &dag, |record| {
-                    authorize
-                        .call1((PyDatasetEdition {
-                            inner: record.clone(),
-                        },))
-                        .and_then(|answer| {
-                            if !answer.is_instance_of::<PyBool>() {
-                                return Err(PyTypeError::new_err(
-                                    "catalog decision must return bool",
-                                ));
-                            }
-                            answer.extract::<bool>()
-                        })
-                        .map_err(|error| {
-                            failure = Some(error);
-                            tn_core::Error::UseDenied {
-                                operation: "dataset.admit".to_owned(),
-                            }
-                        })
-                });
+            let result = accepted.prepare(edition.inner.clone(), &dag, |record| {
+                authorize
+                    .call1((PyDatasetEdition {
+                        inner: record.clone(),
+                    },))
+                    .and_then(|answer| {
+                        if !answer.is_instance_of::<PyBool>() {
+                            return Err(PyTypeError::new_err("catalog decision must return bool"));
+                        }
+                        answer.extract::<bool>()
+                    })
+                    .map_err(|error| {
+                        failure = Some(error);
+                        tn_core::Error::UseDenied {
+                            operation: "dataset.admit".to_owned(),
+                        }
+                    })
+            });
             if let Some(error) = failure {
                 return Err(error);
             }

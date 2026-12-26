@@ -89,7 +89,9 @@ impl Fixture {
         }
     }
     fn reader(&self) -> GovernedReader {
-        GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap()
+        GovernedReader::new()
+            .with_governance_index_key(&[1; 32])
+            .unwrap()
             .with_group("tn.agents", self.rules.clone())
             .unwrap()
             .with_group("finance", self.finance.clone())
@@ -280,7 +282,7 @@ fn invalid_selected_groups_fail_before_the_decision_callback() {
 }
 
 #[test]
-fn legacy_admission_remains_explicitly_operation_only_and_cross_reader_compatible() {
+fn operation_approval_is_local_to_the_reader_that_requested_it() {
     let fixture = Fixture::new();
     let reader = fixture.reader();
     let admitted = reader
@@ -294,12 +296,19 @@ fn legacy_admission_remains_explicitly_operation_only_and_cross_reader_compatibl
         .unwrap();
     assert_eq!(admitted.use_context(), None);
     assert_eq!(admitted.selected_groups(), None);
+    let other = fixture.reader();
+    assert!(other.open(&admitted, ["finance"]).is_err());
+    let independent = other
+        .governance(&fixture.object)
+        .unwrap()
+        .authorize_with("aggregate", |_| Ok(true))
+        .unwrap();
     assert_eq!(
-        fixture
-            .reader()
-            .open(&admitted, ["finance"])
-            .unwrap()
-            .groups()["finance"]["amount"],
+        other.open(&independent, ["finance"]).unwrap().groups()["finance"]["amount"],
+        42
+    );
+    assert_eq!(
+        reader.open(&admitted, ["finance"]).unwrap().groups()["finance"]["amount"],
         42
     );
 }

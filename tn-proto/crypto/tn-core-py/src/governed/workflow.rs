@@ -2,13 +2,13 @@
 //!
 //! Receipt and release take a complete use. A configured route or release plan,
 //! named by its purpose, supplies one; the operation-only mode is native only.
+#[allow(unused_imports)]
+use super::data::*;
 use super::dataset::PyDatasetSelection;
 use super::objects::{PyGovernance, PyObject};
 use super::session::PySession;
 use super::use_context::PyUseContext;
 use super::{codec, guard, to_py, GovernedError};
-#[allow(unused_imports)]
-use super::data::*;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -45,7 +45,16 @@ pub(super) fn release(
     object_type: Option<&str>,
 ) -> PyResult<PyObject> {
     guard(|| {
-        release_requested(data, py, &publisher.context, purpose, use_context, to, decide, object_type)
+        release_requested(
+            data,
+            py,
+            &publisher.context,
+            purpose,
+            use_context,
+            to,
+            decide,
+            object_type,
+        )
     })
 }
 
@@ -69,13 +78,24 @@ pub(super) fn release_requested(
         }
         let purpose = purpose.ok_or_else(|| PyTypeError::new_err("release requires purpose"))?;
         let plan = session(publisher)?.release_plan(purpose).map_err(to_py)?;
-        return release_data(data, py, publisher, ReleaseTarget::planned(&plan), Some(plan), decide);
+        return release_data(
+            data,
+            py,
+            publisher,
+            ReleaseTarget::planned(&plan),
+            Some(plan),
+            decide,
+        );
     };
     if purpose.is_some() {
-        return Err(PyTypeError::new_err("explicit release takes use, not purpose"));
+        return Err(PyTypeError::new_err(
+            "explicit release takes use, not purpose",
+        ));
     }
     let (Some(use_context), Some(decide)) = (r#use, decide) else {
-        return Err(PyTypeError::new_err("explicit release requires use and decide"));
+        return Err(PyTypeError::new_err(
+            "explicit release requires use and decide",
+        ));
     };
     let target = ReleaseTarget {
         object_type: object_type.map(str::to_owned),
@@ -151,7 +171,8 @@ impl ReleaseDecision<'_> {
                 return Ok(false);
             }
         }
-        let (data, publisher, callback, revision) = (self.data, self.publisher, self.callback, self.revision);
+        let (data, publisher, callback, revision) =
+            (self.data, self.publisher, self.callback, self.revision);
         let accepted = &mut self.accepted;
         native_decision(&mut self.error, || {
             let allow = Python::with_gil(|py| {
@@ -240,10 +261,12 @@ pub(super) fn create_with_groups(
 }
 /// The verified object behind a working copy, an object, or exact wire text.
 /// Only text is parsed, once, here; an object is never re-serialized and parsed again.
-pub(super) fn publication_object(source: &Bound<'_, PyAny>) -> PyResult<tn_core::governed::GovernedObject> {
+pub(super) fn publication_object(
+    source: &Bound<'_, PyAny>,
+) -> PyResult<tn_core::governed::GovernedObject> {
     if let Ok(data) = source.extract::<PyRef<'_, PyData>>() {
         let current = data.read()?;
-        return current.publication().map(Clone::clone).map_err(to_py);
+        return current.publication().cloned().map_err(to_py);
     }
     if let Ok(object) = source.extract::<PyRef<'_, PyObject>>() {
         return Ok(object.inner.clone());
@@ -252,7 +275,9 @@ pub(super) fn publication_object(source: &Bound<'_, PyAny>) -> PyResult<tn_core:
 }
 
 /// No selection, one, or a sequence of them; each pins the object it selects.
-pub(super) fn selections(value: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<tn_core::governed::DatasetSelection>> {
+pub(super) fn selections(
+    value: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Vec<tn_core::governed::DatasetSelection>> {
     let Some(value) = value.filter(|value| !value.is_none()) else {
         return Ok(Vec::new());
     };
@@ -261,7 +286,12 @@ pub(super) fn selections(value: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<tn_co
     }
     value
         .try_iter()?
-        .map(|item| Ok(item?.extract::<PyRef<'_, PyDatasetSelection>>()?.inner.clone()))
+        .map(|item| {
+            Ok(item?
+                .extract::<PyRef<'_, PyDatasetSelection>>()?
+                .inner
+                .clone())
+        })
         .collect()
 }
 
@@ -302,13 +332,23 @@ impl PyAdmittedRoute {
     /// The policies the received working copy holds.
     #[getter]
     fn policies(&self) -> Vec<PyGovernance> {
-        self.policies.iter().cloned().map(|inner| PyGovernance { inner }).collect()
+        self.policies
+            .iter()
+            .cloned()
+            .map(|inner| PyGovernance { inner })
+            .collect()
     }
     /// The received object.
     #[getter]
     fn object(&self) -> PyObject {
-        let (direct, _) = self.inner.stops().next().expect("a route starts at its source");
-        PyObject { inner: direct.object().clone() }
+        let (direct, _) = self
+            .inner
+            .stops()
+            .next()
+            .expect("a route starts at its source");
+        PyObject {
+            inner: direct.object().clone(),
+        }
     }
 }
 
@@ -333,7 +373,11 @@ pub(super) fn admit(
             reader.admit_route(&object, &use_context, &groups, &selection, decide_native)
         })?;
         let policies = route.policies().map_err(to_py)?;
-        Ok(PyAdmittedRoute { inner: Arc::new(route), policies, default_group })
+        Ok(PyAdmittedRoute {
+            inner: Arc::new(route),
+            policies,
+            default_group,
+        })
     })
 }
 
@@ -350,12 +394,19 @@ pub(super) fn receive_admitted(
         let inner = with_admission(session, py, decide, |decide_native| {
             reader.receive_admitted(&route, decide_native)
         })?;
-        Ok(PyData::new(inner, session.context.clone(), admitted.default_group.clone()))
+        Ok(PyData::new(
+            inner,
+            session.context.clone(),
+            admitted.default_group.clone(),
+        ))
     })
 }
 
 fn primary(groups: &[String]) -> String {
-    groups.first().cloned().unwrap_or_else(|| "default".to_owned())
+    groups
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "default".to_owned())
 }
 
 /// Run `native` with the Python `decide` callback as its admission decision. An
@@ -473,7 +524,14 @@ impl PyWorkflow {
     ) -> PyResult<PyObject> {
         guard(|| {
             let plan = self.native.release_plan();
-            release_data(data, py, &self.state, ReleaseTarget::planned(&plan), Some(plan), decide)
+            release_data(
+                data,
+                py,
+                &self.state,
+                ReleaseTarget::planned(&plan),
+                Some(plan),
+                decide,
+            )
         })
     }
 }

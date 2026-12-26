@@ -33,7 +33,7 @@ impl AdmissionContext<'_> {
     pub fn operation(&self) -> &str {
         self.operation
     }
-    /// Complete requested use on the strict path; absent on legacy admission.
+    /// Complete requested use on the strict path; absent for operation-only admission.
     pub fn use_context(&self) -> Option<&UseContext> {
         self.use_context
     }

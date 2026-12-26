@@ -1,6 +1,7 @@
 use crate::governed::GovernedObject;
 use crate::runtime::ObjectRegisters;
-use crate::{DeviceKey, Result};
+use crate::Result;
+use std::sync::Arc;
 
 #[derive(Clone)]
 /// Detached metadata and exact signed publication available to a register.
@@ -19,29 +20,14 @@ pub struct RegisterEvent {
 /// Record a completed signed publication; failures remain on the working object.
 pub trait RegisterProvider: Send + Sync {
     /// Record the exact completed publication with its action and contract references.
-    fn record(&self, signer: &DeviceKey, event: &RegisterEvent) -> Result<()>;
+    fn record(&self, event: &RegisterEvent) -> Result<()>;
 }
-/// First adapter: existing signed, chained creation/release metadata registers.
-pub struct FileRegisters {
-    registers: ObjectRegisters,
-}
-impl FileRegisters {
-    /// Construct this typed provider value from explicit native configuration.
-    pub fn new(registers: ObjectRegisters) -> Self {
-        Self { registers }
-    }
-}
-impl RegisterProvider for FileRegisters {
-    /// Record the exact completed publication with its action and contract references.
-    fn record(&self, signer: &DeviceKey, event: &RegisterEvent) -> Result<()> {
-        self.registers.record(
-            signer,
-            &event.action,
-            &event.publication,
-            &event.purpose,
-            &event.destination,
-            &event.policy_refs,
-        )?;
-        Ok(())
-    }
+
+/// Native signed log or an external observer of signed publications.
+#[derive(Clone)]
+pub enum RegisterTarget {
+    /// TN signs and appends entries to the configured files.
+    Files(ObjectRegisters),
+    /// A plugin receives the signed publication and metadata only.
+    Provider(Arc<dyn RegisterProvider>),
 }

@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use super::{Governance, GovernedDraft, GovernedObject, GovernedReader, GovernedWriter, UseContext};
+use super::{
+    Governance, GovernedDraft, GovernedObject, GovernedReader, GovernedWriter, UseContext,
+};
 use crate::cipher::{btn::BtnPublisherCipher, GroupCipher};
 
 /// Every group the carry tests write.
@@ -13,7 +15,11 @@ pub(crate) const GROUPS: [&str; 6] = ["tn.agents", "g", "keep", "x", "y", "z"];
 fn cipher() -> Arc<dyn GroupCipher> {
     let mut state = tn_btn::PublisherState::setup(tn_btn::Config::default()).unwrap();
     let kit = state.mint().unwrap();
-    Arc::new(BtnPublisherCipher::from_state(state).with_reader_kit(&kit.to_bytes()).unwrap())
+    Arc::new(
+        BtnPublisherCipher::from_state(state)
+            .with_reader_kit(&kit.to_bytes())
+            .unwrap(),
+    )
 }
 
 pub(crate) fn policy(device: &crate::DeviceKey) -> Governance {
@@ -35,7 +41,10 @@ pub(crate) struct Carry {
 
 impl Carry {
     pub(crate) fn new() -> Self {
-        Self { device: crate::DeviceKey::generate(), ciphers: GROUPS.iter().map(|_| cipher()).collect() }
+        Self {
+            device: crate::DeviceKey::generate(),
+            ciphers: GROUPS.iter().map(|_| cipher()).collect(),
+        }
     }
 
     /// Sign an object holding `groups`, each `{"from": <group>}`, that carries `carried`.
@@ -73,7 +82,9 @@ impl Carry {
     /// A reader holding every group's key but only the governance index key, so
     /// it checks opened data groups by field name alone.
     pub(crate) fn names_only_reader(&self) -> GovernedReader {
-        let mut reader = GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap();
+        let mut reader = GovernedReader::new()
+            .with_governance_index_key(&[1; 32])
+            .unwrap();
         for (name, cipher) in GROUPS.iter().zip(&self.ciphers) {
             reader = reader.with_group(name, cipher.clone()).unwrap();
         }

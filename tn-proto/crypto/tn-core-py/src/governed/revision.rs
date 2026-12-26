@@ -249,8 +249,9 @@ impl PyPolicyDag {
         guard(|| {
             let mut candidate = self.lock()?.clone();
             let mut failure = None;
-            let result = Arc::make_mut(&mut candidate.dag)
-                .admit(revision.inner.clone(), |revision, parent| {
+            let result = Arc::make_mut(&mut candidate.dag).admit(
+                revision.inner.clone(),
+                |revision, parent| {
                     callback_answer(
                         authorize.call1((
                             PyPolicyRevision {
@@ -270,7 +271,8 @@ impl PyPolicyDag {
                         &mut failure,
                         "policy.update",
                     )
-                });
+                },
+            );
             if let Some(error) = failure {
                 return Err(error);
             }

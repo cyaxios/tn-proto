@@ -11,7 +11,9 @@ categories = ["cryptography"]
 [dependencies]
 sha2 = { workspace = true }
 hkdf = { workspace = true }
-aes-gcm = { version = "0.10", features = ["aes"] }
+# Enable key cleanup for both the AES key schedule and GCM in BTN-only builds.
+aes = { version = "0.8", features = ["zeroize"] }
+aes-gcm = { version = "0.10", features = ["aes", "zeroize"] }
 aes-kw = "0.2.1"
 subtle = { workspace = true }
 zeroize = { workspace = true }

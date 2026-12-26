@@ -8,6 +8,24 @@ use crate::{Error, Result};
 
 const ED25519_MULTICODEC: [u8; 2] = [0xed, 0x01];
 
+/// A signing handle pinned to one public key for the lifetime of a session.
+/// The did:key identifies the key version. Rotation requires a new identity.
+pub trait PublicationSigner: Send + Sync {
+    /// Public Ed25519 did:key corresponding to this handle.
+    fn did(&self) -> &str;
+    /// Sign the canonical row hash or propagate a provider failure.
+    fn sign_row(&self, hash: &str) -> Result<[u8; 64]>;
+}
+
+impl PublicationSigner for DeviceKey {
+    fn did(&self) -> &str {
+        self.did()
+    }
+    fn sign_row(&self, hash: &str) -> Result<[u8; 64]> {
+        Ok(self.sign(hash.as_bytes()))
+    }
+}
+
 /// An Ed25519 device identity: signing key + verifying key + cached `did:key`.
 ///
 /// This is the cryptographic half of a TN device — the keypair that signs the

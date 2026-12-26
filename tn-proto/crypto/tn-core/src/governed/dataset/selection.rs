@@ -128,7 +128,10 @@ impl DatasetSelection {
                 "every group declared by the edition must occur in its exact source publication",
             ));
         }
-        if groups.iter().any(|name| !declared.contains(name) || !held.contains(&name.as_str())) {
+        if groups
+            .iter()
+            .any(|name| !declared.contains(name) || !held.contains(&name.as_str()))
+        {
             return Err(invalid(
                 "requested groups must be supplied by the selected edition",
             ));

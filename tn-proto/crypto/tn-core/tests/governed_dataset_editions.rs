@@ -105,7 +105,9 @@ impl Fixture {
         self.writer_with(&self.device)
     }
     fn reader(&self) -> GovernedReader {
-        GovernedReader::new().with_governance_index_key(&[1; 32]).unwrap()
+        GovernedReader::new()
+            .with_governance_index_key(&[1; 32])
+            .unwrap()
             .with_group("tn.agents", self.rules.clone())
             .unwrap()
             .with_group(POLICY_REVISION_GROUP, self.metadata.clone())
@@ -490,7 +492,10 @@ fn a_prepared_edition_commits_only_into_the_catalog_state_it_was_prepared_agains
     let stale = catalog.prepare(other.clone(), &dag, |_| Ok(true)).unwrap();
     catalog.commit(first_try).unwrap();
     assert!(catalog.commit(second_try).is_err(), "duplicate commit");
-    assert!(catalog.commit(stale).is_err(), "prepared before the catalog changed");
+    assert!(
+        catalog.commit(stale).is_err(),
+        "prepared before the catalog changed"
+    );
     assert_eq!(catalog.len(), 1);
     let fresh = catalog.prepare(other, &dag, |_| Ok(true)).unwrap();
     catalog.commit(fresh).unwrap();
@@ -638,7 +643,12 @@ fn native_callback_editions_explicitly_omit_external_evaluators() {
         })
         .unwrap();
     let selection = catalog
-        .select("market.prices", "native-callbacks", record.id(), &approved_use())
+        .select(
+            "market.prices",
+            "native-callbacks",
+            record.id(),
+            &approved_use(),
+        )
         .unwrap();
     fixture.assert_refused_before_business(&source, &selection, &later_use(), &["finance"]);
     let mut data = fixture
@@ -656,7 +666,11 @@ fn native_callback_editions_explicitly_omit_external_evaluators() {
     let released = fixture
         .writer()
         .release_for(
-            &mut data, "market.result", &approved_use(), "deepvest", |_| Ok(true),
+            &mut data,
+            "market.result",
+            &approved_use(),
+            "deepvest",
+            |_| Ok(true),
         )
         .unwrap();
     fixture

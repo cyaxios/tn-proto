@@ -46,8 +46,13 @@ impl Route {
             nodes.extend(carried.into_iter().map(|object| (object, Some(next))));
             next += 1;
         }
-        if let Some(missing) = requested.iter().find(|group| !holder_of.contains_key(*group)) {
-            return Err(invalid(format!("select each present business group once: {missing:?}")));
+        if let Some(missing) = requested
+            .iter()
+            .find(|group| !holder_of.contains_key(*group))
+        {
+            return Err(invalid(format!(
+                "select each present business group once: {missing:?}"
+            )));
         }
         Ok(Self::along_paths(&nodes, &holder_of))
     }
@@ -73,7 +78,9 @@ impl Route {
                 at = nodes[index].1;
             }
         }
-        Self { stops: stops.into_values().collect() }
+        Self {
+            stops: stops.into_values().collect(),
+        }
     }
 
     /// Each selection, keyed by the object it pins, which must supply a requested group.
@@ -84,13 +91,19 @@ impl Route {
         let mut selections = BTreeMap::new();
         for selection in given {
             let id = selection.source_object_id();
-            if !self.stops.iter().any(|stop| stop.object.id() == id && !stop.supplied.is_empty()) {
+            if !self
+                .stops
+                .iter()
+                .any(|stop| stop.object.id() == id && !stop.supplied.is_empty())
+            {
                 return Err(invalid(
                     "received publication must match the selected source identity, writer and type",
                 ));
             }
             if selections.insert(id.to_owned(), selection).is_some() {
-                return Err(invalid("select at most one dataset edition per source object"));
+                return Err(invalid(
+                    "select at most one dataset edition per source object",
+                ));
             }
         }
         Ok(selections)
@@ -107,11 +120,15 @@ where
     for name in groups {
         let name = name.as_ref();
         if name == GOVERNANCE_GROUP || !requested.insert(name.to_owned()) {
-            return Err(invalid(format!("select each present business group once: {name:?}")));
+            return Err(invalid(format!(
+                "select each present business group once: {name:?}"
+            )));
         }
     }
     if requested.is_empty() {
-        return Err(invalid("strict admission requires at least one business group"));
+        return Err(invalid(
+            "strict admission requires at least one business group",
+        ));
     }
     Ok(requested.into_iter().collect())
 }
@@ -126,15 +143,29 @@ pub struct AdmittedRoute {
 }
 
 impl AdmittedRoute {
-    pub(super) fn new(route: Route, admitted: Vec<AdmittedObject>, selections: Vec<DatasetSelection>) -> Self {
-        Self { stops: route.stops, admitted, selections }
+    pub(super) fn new(
+        route: Route,
+        admitted: Vec<AdmittedObject>,
+        selections: Vec<DatasetSelection>,
+    ) -> Self {
+        Self {
+            stops: route.stops,
+            admitted,
+            selections,
+        }
     }
 
     /// The policies the received working copy holds: the received object's, with
     /// those of every holder and path object included.
     pub fn policies(&self) -> Result<Vec<Governance>> {
-        let (direct, others) = self.admitted.split_first().expect("a route starts at its source");
-        super::contracts::included_policies(direct.governance(), others.iter().map(AdmittedObject::governance))
+        let (direct, others) = self
+            .admitted
+            .split_first()
+            .expect("a route starts at its source");
+        super::contracts::included_policies(
+            direct.governance(),
+            others.iter().map(AdmittedObject::governance),
+        )
     }
 
     /// The admission of the object that supplies `group`.
@@ -144,7 +175,10 @@ impl AdmittedRoute {
 
     /// Each admitted object on the route with the groups it supplies, the received object first.
     pub fn stops(&self) -> impl Iterator<Item = (&AdmittedObject, &[String])> {
-        self.admitted.iter().zip(&self.stops).map(|(admitted, stop)| (admitted, stop.supplied.as_slice()))
+        self.admitted
+            .iter()
+            .zip(&self.stops)
+            .map(|(admitted, stop)| (admitted, stop.supplied.as_slice()))
     }
 
     /// The verified selections to bind once the working copy is assembled.
@@ -153,7 +187,9 @@ impl AdmittedRoute {
     }
 
     fn position_of(&self, group: &str) -> Option<usize> {
-        self.stops.iter().position(|stop| stop.supplied.iter().any(|name| name == group))
+        self.stops
+            .iter()
+            .position(|stop| stop.supplied.iter().any(|name| name == group))
     }
 
     /// The route position `opened` belongs to: the same object, opened under this
@@ -166,7 +202,9 @@ impl AdmittedRoute {
             .ok_or_else(|| invalid("opened groups do not belong to this admitted route"))?;
         let supplied = &self.stops[index].supplied;
         if opened.groups().keys().any(|name| !supplied.contains(name)) {
-            return Err(invalid("an object on a route opens only the groups it supplies"));
+            return Err(invalid(
+                "an object on a route opens only the groups it supplies",
+            ));
         }
         Ok(index)
     }

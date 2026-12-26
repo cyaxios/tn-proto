@@ -100,7 +100,11 @@ impl Binding {
             (ROLE_DATA, Input::Data { hash_key }) => {
                 json!({"label": label, "governance_hash_key": hash_key})
             }
-            _ => return Err(invalid(format!("group {group:?} received another role's binding input"))),
+            _ => {
+                return Err(invalid(format!(
+                    "group {group:?} received another role's binding input"
+                )))
+            }
         };
         canonical_bytes(&value)
     }
@@ -122,11 +126,20 @@ pub(super) fn hash_key(
     manifest_digest: Option<&str>,
 ) -> String {
     let mut mac = index.clone();
-    for part in [HASH_KEY_DOMAIN, binding_id.as_bytes(), b"\0", governance_digest.as_bytes(), b"\0"] {
+    for part in [
+        HASH_KEY_DOMAIN,
+        binding_id.as_bytes(),
+        b"\0",
+        governance_digest.as_bytes(),
+        b"\0",
+    ] {
         mac.update(part);
     }
     mac.update(manifest_digest.unwrap_or("").as_bytes());
-    format!("{INDEX_TOKEN_PREFIX}{}", hex::encode(mac.finalize().into_bytes()))
+    format!(
+        "{INDEX_TOKEN_PREFIX}{}",
+        hex::encode(mac.finalize().into_bytes())
+    )
 }
 
 /// Validate the binding labels for every group.
@@ -152,7 +165,9 @@ pub(super) fn from_labels(
     check_header(&binding, env)?;
     for (group, label) in labels {
         if label.as_object() != Some(&binding.label(group)) {
-            return Err(invalid(format!("group {group:?} label does not match its object's binding")));
+            return Err(invalid(format!(
+                "group {group:?} label does not match its object's binding"
+            )));
         }
     }
     Ok(binding)
@@ -163,7 +178,9 @@ fn check_header(binding: &Binding, env: &Map<String, Value>) -> Result<()> {
         || binding.writer != string_field(env, "device_identity")?
         || binding.object_type != string_field(env, "event_type")?
     {
-        return Err(invalid("binding label must name this object's event id, writer, and type"));
+        return Err(invalid(
+            "binding label must name this object's event id, writer, and type",
+        ));
     }
     Ok(())
 }

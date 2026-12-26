@@ -23,10 +23,11 @@ def sample(session, count):
 
 
 @pytest.mark.parametrize("cache", ["off", "on"])
-@pytest.mark.parametrize("encoding", ["native", "zstd"])
+@pytest.mark.parametrize("encoding,layout", [("native", "inline"), ("zstd", "inline"), ("zstd", "split")])
 def test_same_rules_keep_distinct_cells_and_require_a_decision_for_each_read(
-    monkeypatch, cache, encoding
+    monkeypatch, cache, encoding, layout
 ):
+    monkeypatch.setenv("TN_GOVERNANCE_LAYOUT", layout)
     monkeypatch.setenv("TN_GOVERNANCE_CACHE", cache)
     monkeypatch.setenv("TN_GOVERNANCE_ENCODING", encoding)
     document = POLICY.replace("Create an aggregate report.", "Aggregate by department. " * 80)

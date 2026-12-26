@@ -2,11 +2,11 @@
 
 mod codec;
 mod contexts;
-mod providers;
 mod data;
 mod dataset;
 mod lineage;
 mod objects;
+mod providers;
 mod reader;
 mod revision;
 mod session;
@@ -31,6 +31,7 @@ fn to_py(error: tn_core::Error) -> PyErr {
         Error::NotAPublisher { group, reason } => {
             NotAPublisher::new_err(format!("{group}: {reason}"))
         }
+        Error::AccessDenied(reason) => UseDenied::new_err(reason),
         Error::UseDenied { operation } => UseDenied::new_err(operation),
         e @ Error::SealedObjectVerify { .. } => VerificationError::new_err(e.to_string()),
         Error::Io(e) => PyOSError::new_err(e.to_string()),

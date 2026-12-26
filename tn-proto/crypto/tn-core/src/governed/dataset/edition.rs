@@ -4,10 +4,16 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::bindings::validate_contracts;
-use super::{bounded_nonempty, invalid, label, ContractBinding, DatasetBinding, EvaluatorArtifactSet,
-    DATASET_EDITION_GROUP, DATASET_EDITION_TYPE, EDITION_SCHEMA, MAX_GRANT_BYTES, MAX_ITEMS, MAX_USES};
+use super::{
+    bounded_nonempty, invalid, label, ContractBinding, DatasetBinding, EvaluatorArtifactSet,
+    DATASET_EDITION_GROUP, DATASET_EDITION_TYPE, EDITION_SCHEMA, MAX_GRANT_BYTES, MAX_ITEMS,
+    MAX_USES,
+};
 use crate::governed::revision::validate_revision_id;
-use crate::governed::{validate_group, Governance, GovernedDraft, GovernedObject, OpenedObject, UseContext, GOVERNANCE_GROUP};
+use crate::governed::{
+    validate_group, Governance, GovernedDraft, GovernedObject, OpenedObject, UseContext,
+    GOVERNANCE_GROUP,
+};
 use crate::Result;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

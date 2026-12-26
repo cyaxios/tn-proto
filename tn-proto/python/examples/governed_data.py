@@ -71,7 +71,7 @@ def main() -> None:
                 and len(context.sources) == 1
                 and context.sources[0].references_with_policy(sealed, policy)
                 and context.sources[0].groups == ["default"]
-                and context.sources[0].operation == "analysis"
+                and context.sources[0].operation == ANALYSIS.operation
             )
 
         report = working.release(

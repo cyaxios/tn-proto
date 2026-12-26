@@ -5,13 +5,13 @@
 //! object retains its exact wire representation for transport and exhaust.
 //! These operations use no logger, receipt sink, ceremony, or filesystem.
 
+mod access;
+pub(crate) use access::Access;
 mod admission;
-#[cfg(feature = "fs")]
-pub(crate) mod compression;
-#[cfg(feature = "fs")]
-mod split;
 mod binding;
 mod carried;
+#[cfg(feature = "fs")]
+pub(crate) mod compression;
 mod contracts;
 mod data;
 mod dataset;
@@ -24,6 +24,8 @@ mod reader;
 mod revision;
 mod route;
 mod source;
+#[cfg(feature = "fs")]
+mod split;
 #[cfg(test)]
 mod testing;
 mod use_context;
@@ -43,13 +45,13 @@ pub use lineage::{LineageVerifier, VerifiedLineage};
 pub use object::GovernedObject;
 pub use policy::Governance;
 pub use policy_dag::PolicyDag;
-pub use reader::{GovernanceCacheConfig, GovernanceCacheStats, PolicyCacheStats};
 pub use reader::{AdmittedObject, GovernanceView, GovernedReader, Incoming, OpenedObject};
-pub use route::AdmittedRoute;
+pub use reader::{GovernanceCacheConfig, GovernanceCacheStats, PolicyCacheStats};
 pub use revision::{
     PolicyParent, PolicyRelation, PolicyRevision, PolicyRevisionDraft, POLICY_REVISION_GROUP,
     POLICY_REVISION_TYPE,
 };
+pub use route::AdmittedRoute;
 pub use source::SourceReference;
 pub use use_context::UseContext;
 pub use writer::{GovernedDraft, GovernedWriter, PublicationReport};

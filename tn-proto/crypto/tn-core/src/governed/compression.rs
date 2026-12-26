@@ -4,14 +4,16 @@ use super::{
     invalid, Governance, OpenedObject, PolicyRevision, GOVERNANCE_GROUP, POLICY_REVISION_TYPE,
 };
 use crate::cipher::GroupCipher;
+use crate::sealed_object::GroupBlock;
 use crate::{
     agents_policy::REQUIRED_FIELDS, canonical::canonical_bytes,
     indexing::index_token_with_template, Result,
 };
 use hmac::Hmac;
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
-use std::{borrow::Cow, io::Write, path::PathBuf};
+use sha2::Sha256;
+mod store;
+use std::{borrow::Cow, path::PathBuf};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::{Arc, Mutex, RwLock},
@@ -33,6 +35,7 @@ const COMPRESSED: u8 = 1;
 const REFERENCED: u8 = 2;
 
 struct Entry {
+    published: Mutex<Option<[u8; 32]>>,
     rules: Governance,
     commitments: Hashes,
 }
@@ -43,7 +46,8 @@ struct RevisionTable {
     entries: HashMap<Arc<str>, Arc<Entry>>,
     order: VecDeque<(Arc<str>, usize)>,
     bytes: usize,
-    limits: super::GovernanceCacheConfig,
+    max_entries: usize,
+    max_bytes: usize,
 }
 
 impl RevisionTable {
@@ -52,17 +56,16 @@ impl RevisionTable {
             entries: HashMap::new(),
             order: VecDeque::new(),
             bytes: 0,
-            limits,
+            max_entries: limits.max_entries,
+            max_bytes: limits.max_bytes,
         }
     }
 
     fn insert(&mut self, id: &str, entry: Arc<Entry>, bytes: usize) {
-        if self.entries.contains_key(id) || bytes > self.limits.max_bytes {
+        if self.entries.contains_key(id) || bytes > self.max_bytes {
             return;
         }
-        while self.entries.len() >= self.limits.max_entries
-            || self.bytes > self.limits.max_bytes - bytes
-        {
+        while self.entries.len() >= self.max_entries || self.bytes > self.max_bytes - bytes {
             let Some((oldest, size)) = self.order.pop_front() else {
                 return;
             };
@@ -102,6 +105,18 @@ impl Codec {
             .to_str()
             .ok_or_else(|| invalid("invalid governance encoding"))?;
         if mode == "native" {
+            if std::env::var_os("TN_GOVERNANCE_STORE").is_some()
+                || !matches!(
+                    std::env::var("TN_GOVERNANCE_LAYOUT").as_deref(),
+                    Ok("" | "inline") | Err(std::env::VarError::NotPresent)
+                )
+                || !matches!(
+                    std::env::var("TN_GOVERNANCE_DELIVERY").as_deref(),
+                    Ok("") | Err(std::env::VarError::NotPresent)
+                )
+            {
+                return Err(invalid("native governance requires inline delivery"));
+            }
             return Ok(None);
         }
         if !matches!(mode, "" | "zstd" | "zstd-inline") {
@@ -121,10 +136,14 @@ impl Codec {
         let references = mode != "zstd-inline" && (catalog || store.is_some());
         let split = match std::env::var("TN_GOVERNANCE_LAYOUT").as_deref() {
             Err(std::env::VarError::NotPresent) | Ok("" | "inline") => None,
-            Ok("split") if !catalog && store.is_none() && mode != "zstd-inline" => {
-                Some(super::split::Publisher::new(super::GovernanceCacheConfig::configured()?))
+            Ok("split") if !catalog && store.is_none() && mode != "zstd-inline" => Some(
+                super::split::Publisher::new(super::GovernanceCacheConfig::configured()?),
+            ),
+            _ => {
+                return Err(invalid(
+                    "unsupported governance layout or delivery combination",
+                ))
             }
-            _ => return Err(invalid("unsupported governance layout or delivery combination")),
         };
         Self::build(references, store, split).map(Some)
     }
@@ -144,7 +163,11 @@ impl Codec {
             store,
             encode: Mutex::new(Compressor::new(3).map_err(|_| invalid("zstd encoder"))?),
             decode: Mutex::new(Decompressor::new().map_err(|_| invalid("zstd decoder"))?),
-            table: RwLock::new(RevisionTable::new(super::GovernanceCacheConfig::default())),
+            table: RwLock::new(RevisionTable::new(if use_references {
+                super::GovernanceCacheConfig::limits()?
+            } else {
+                super::GovernanceCacheConfig::default()
+            })),
         }))
     }
 
@@ -190,7 +213,14 @@ impl Codec {
                 index_token_with_template(index, name, &rules.fields()[name])?,
             );
         }
-        self.save_revision(revision.id(), &Arc::new(Entry { rules, commitments }))
+        self.save_revision(
+            revision.id(),
+            &Arc::new(Entry {
+                rules,
+                commitments,
+                published: Mutex::default(),
+            }),
+        )
     }
 
     fn save_revision(&self, id: &str, entry: &Arc<Entry>) -> Result<()> {
@@ -232,116 +262,6 @@ impl Codec {
         Ok(entry)
     }
 
-    // Deployments without catalog replication can supply an encrypted shared
-    // content directory. It carries no admission decision or reader keys.
-    fn address(
-        &self,
-        authority: &str,
-        fields: &Fields,
-        signed: &Hashes,
-    ) -> Result<(PathBuf, [u8; 32])> {
-        let store = self
-            .store
-            .as_ref()
-            .ok_or_else(|| invalid("missing signed policy revision in session"))?;
-        let mut h = Sha256::new();
-        h.update(b"tn.governance.rules.v1");
-        h.update(NO_DICTIONARY);
-        h.update(serde_json::to_vec(&(
-            authority,
-            fields.get("policy"),
-            fields.get("policy_revision"),
-            REQUIRED_FIELDS.map(|k| signed.get(k)),
-        ))?);
-        let id: [u8; 32] = h.finalize().into();
-        Ok((store.join(hex::encode(id)), id))
-    }
-
-    fn publish(&self, fields: &Fields, r: &Entry, cipher: &dyn GroupCipher) -> Result<()> {
-        let (path, aad) = self.address(r.rules.governed_by(), fields, &r.commitments)?;
-        if path.is_file() {
-            return Ok(());
-        }
-        let mut rules = Fields::new();
-        for k in REQUIRED_FIELDS {
-            rules.insert(k.into(), r.rules.fields()[k].clone());
-        }
-        let plain = canonical_bytes(&Value::Object(rules))?;
-        let compressed = self.compress(&plain)?;
-        let bytes = cipher.encrypt_with_aad(&compressed, &aad)?;
-        let tmp = path.with_extension(uuid::Uuid::new_v4().to_string());
-        let write = (|| -> std::io::Result<()> {
-            std::fs::File::create_new(&tmp)?.write_all(&bytes)?;
-            std::fs::rename(&tmp, &path)
-        })();
-        if write.is_err() {
-            let _ = std::fs::remove_file(tmp);
-            if !path.is_file() {
-                return Err(invalid("cannot store encrypted rules"));
-            }
-        }
-        Ok(())
-    }
-
-    fn stored_rules(&self, path: PathBuf, aad: &[u8], cipher: &dyn GroupCipher) -> Result<Fields> {
-        use std::io::Read;
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)
-            .and_then(|f| f.take((2 * LIMIT + 1) as u64).read_to_end(&mut bytes))
-            .map_err(|_| invalid("encrypted rules unavailable"))?;
-        if bytes.len() > 2 * LIMIT {
-            return Err(invalid("oversized encrypted rules"));
-        }
-        let z = cipher.decrypt_with_aad(&bytes, aad)?;
-        let raw = self.decompress(&z)?;
-        let value = super::object::parse_json(
-            std::str::from_utf8(&raw).map_err(|_| invalid("invalid stored rule encoding"))?,
-        )?;
-        if canonical_bytes(&value)? != raw {
-            return Err(invalid("invalid stored rules"));
-        }
-        match value {
-            Value::Object(rules) if rules.len() == REQUIRED_FIELDS.len() => Ok(rules),
-            _ => Err(invalid("invalid stored rules")),
-        }
-    }
-
-    fn fetch(
-        &self,
-        authority: &str,
-        fields: &Fields,
-        signed: &Hashes,
-        cipher: &dyn GroupCipher,
-        index: Option<&Index>,
-    ) -> Result<Arc<Entry>> {
-        let index = index.ok_or_else(|| invalid("missing governance index"))?;
-        let id = super::policy::string_field(fields, "policy_revision")?;
-        super::revision::validate_revision_id(id)?;
-        let (path, aad) = self.address(authority, fields, signed)?;
-        let mut rules = self.stored_rules(path, &aad, cipher)?;
-        let mut commitments = Hashes::new();
-        for k in REQUIRED_FIELDS {
-            let v = rules.get(k).ok_or_else(|| invalid("missing stored rule"))?;
-            let token = index_token_with_template(index, k, v)?;
-            if !signed
-                .get(k)
-                .is_some_and(|t| bool::from(t.as_bytes().ct_eq(token.as_bytes())))
-            {
-                return Err(invalid("stored rule commitment mismatch"));
-            }
-            commitments.insert(k.to_owned(), token);
-        }
-        rules.insert(
-            "policy".into(),
-            Value::String(super::policy::string_field(fields, "policy")?.to_owned()),
-        );
-        let entry = Arc::new(Entry {
-            rules: Governance::from_body(authority, rules)?,
-            commitments,
-        });
-        Ok(entry)
-    }
-
     pub(super) fn compress(&self, input: &[u8]) -> Result<Vec<u8>> {
         self.encode
             .lock()
@@ -362,13 +282,7 @@ impl Codec {
             .map_err(|_| invalid("governance decompression"))
     }
 
-    fn residual(
-        &self,
-        fields: &Fields,
-        entry: &Entry,
-        tokens: &mut Hashes,
-        cipher: &dyn GroupCipher,
-    ) -> Result<Vec<u8>> {
+    fn residual(fields: &Fields, entry: &Entry, tokens: &mut Hashes) -> Result<Vec<u8>> {
         let mut body = Fields::new();
         for (k, v) in fields {
             if let Some(token) = entry.commitments.get(k) {
@@ -382,9 +296,6 @@ impl Codec {
         }
         if tokens.len() != REQUIRED_FIELDS.len() {
             return Err(invalid("incomplete referenced governance"));
-        }
-        if self.store.is_some() {
-            self.publish(fields, entry, cipher)?;
         }
         canonical_bytes(&Value::Object(body))
     }
@@ -411,7 +322,7 @@ impl Codec {
             None
         };
         let shortened = entry
-            .map(|r| self.residual(fields, &r, tokens, cipher))
+            .map(|r| Self::residual(fields, &r, tokens))
             .transpose()?;
         if shortened.is_none() && plain.len() <= HEADER {
             return Ok(Cow::Borrowed(plain));
@@ -439,7 +350,7 @@ impl Codec {
         name: &str,
         authority: &str,
         bytes: &[u8],
-        signed: &Hashes,
+        block: &GroupBlock,
         cipher: &dyn GroupCipher,
         index: Option<&Index>,
     ) -> Result<DecodedGroup> {
@@ -469,17 +380,18 @@ impl Codec {
         if !referenced {
             return Ok((raw, None));
         }
-        self.restore(authority, &raw, signed, cipher, index)
+        self.restore(authority, &raw, block, cipher, index)
     }
 
     fn restore(
         &self,
         authority: &str,
         raw: &[u8],
-        signed: &Hashes,
+        block: &GroupBlock,
         cipher: &dyn GroupCipher,
         index: Option<&Index>,
     ) -> Result<DecodedGroup> {
+        let signed = &block.field_hashes;
         let mut value = super::object::parse_json(
             std::str::from_utf8(raw).map_err(|_| invalid("governance utf8"))?,
         )?;
@@ -492,7 +404,7 @@ impl Codec {
         let (r, fetched) = match self.lookup(fields, authority)? {
             Some(r) => (r, false),
             None if self.store.is_some() => {
-                (self.fetch(authority, fields, signed, cipher, index)?, true)
+                (self.fetch(authority, fields, block, cipher, index)?, true)
             }
             None => return Err(invalid("missing signed policy revision in session")),
         };
@@ -553,7 +465,10 @@ mod tests {
                 GOVERNANCE_GROUP,
                 "issuer",
                 body,
-                &Hashes::new(),
+                &GroupBlock {
+                    ciphertext: vec![],
+                    field_hashes: Hashes::new(),
+                },
                 &cipher,
                 None,
             )
@@ -609,6 +524,7 @@ mod tests {
         let text = "## data\n### instruction\nAnalyze.\n### use_for\nResearch.\n### do_not_use_for\nDisclosure.\n### consequences\nReview.\n### on_violation_or_error\nRefuse.\n";
         let rules = Governance::from_markdown(device.did(), text, "test/data", "data").unwrap();
         let entry = Arc::new(Entry {
+            published: Mutex::default(),
             rules,
             commitments: Hashes::new(),
         });

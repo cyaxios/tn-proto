@@ -13,12 +13,12 @@ use crate::sealed_object::GroupBlock;
 use crate::{Error, Result};
 
 use super::binding::{self, Input};
-use super::route::{AdmittedRoute, Route, Stop};
 use super::object::parse_json;
 use super::policy::string_field;
+use super::route::{AdmittedRoute, Route, Stop};
 use super::{
-    invalid, validate_group, DatasetSelection, Governance, GovernedObject,
-    UseContext, GOVERNANCE_GROUP,
+    invalid, validate_group, DatasetSelection, Governance, GovernedObject, UseContext,
+    GOVERNANCE_GROUP,
 };
 
 mod admission;
@@ -27,9 +27,9 @@ mod prepared;
 #[cfg(test)]
 mod tests;
 
+use admission::selected_groups;
 pub use admission::{AdmittedObject, GovernanceView};
 pub use opened::OpenedObject;
-use admission::selected_groups;
 use prepared::Keys;
 
 /// An object a reader receives: exact wire text, parsed and verified on receipt,
@@ -76,11 +76,14 @@ type CachedGovernance = (Arc<Governance>, Option<String>);
 /// keys and objects from different publishers.
 #[derive(Default)]
 pub struct GovernedReader {
+    pub(crate) access: super::Access,
     #[cfg(feature = "fs")]
     pub(crate) codec: Option<Arc<super::compression::Codec>>,
     cache: Option<Box<cache::Cache>>,
     groups: BTreeMap<String, Vec<Arc<dyn GroupCipher>>>,
     indexes: BTreeMap<String, Hmac<Sha256>>,
+    // Adding a group preserves the reader but changes its capability snapshot.
+    origin: Arc<()>,
     identity: Arc<()>,
 }
 
@@ -144,7 +147,11 @@ impl GovernedReader {
     /// again with `decide`, the source first; then its groups open and assemble as
     /// in [`Self::receive_for`], without parsing the source or decrypting any
     /// governance again.
-    pub fn receive_admitted<F>(&self, route: &AdmittedRoute, mut decide: F) -> Result<super::DataObject>
+    pub fn receive_admitted<F>(
+        &self,
+        route: &AdmittedRoute,
+        mut decide: F,
+    ) -> Result<super::DataObject>
     where
         F: FnMut(&super::AdmissionContext<'_>) -> Result<bool>,
     {
@@ -180,7 +187,8 @@ impl GovernedReader {
         S: AsRef<str>,
         F: FnMut(&super::AdmissionContext<'_>) -> Result<bool>,
     {
-        self.admit_route(source, use_context, groups, selections, decide)?.policies()
+        self.admit_route(source, use_context, groups, selections, decide)?
+            .policies()
     }
 
     /// Resolve the route, verify every selection, then ask each object on it, the
@@ -210,7 +218,9 @@ impl GovernedReader {
         let admitted = views
             .into_iter()
             .zip(&route.stops)
-            .map(|(view, stop)| view.accept_groups(use_context.clone(), stop.accepted.clone(), &mut decide))
+            .map(|(view, stop)| {
+                view.accept_groups(use_context.clone(), stop.accepted.clone(), &mut decide)
+            })
             .collect::<Result<Vec<_>>>()?;
         let selections = selected.into_values().cloned().collect();
         Ok(AdmittedRoute::new(route, admitted, selections))
@@ -220,7 +230,11 @@ impl GovernedReader {
     /// from this route's own admission and hold only groups its object supplies;
     /// objects with no opened part still contribute their policies. The received
     /// object stays the only causal input, and the route's selections bind.
-    pub fn assemble(&self, route: &AdmittedRoute, opened: Vec<OpenedObject>) -> Result<super::DataObject> {
+    pub fn assemble(
+        &self,
+        route: &AdmittedRoute,
+        opened: Vec<OpenedObject>,
+    ) -> Result<super::DataObject> {
         let mut parts: Vec<Option<OpenedObject>> = route.stops().map(|_| None).collect();
         for part in opened {
             let index = route.position(&part)?;
@@ -237,7 +251,9 @@ impl GovernedReader {
             })
             .collect::<Result<Vec<_>>>()?
             .into_iter();
-        let direct = parts.next().ok_or_else(|| invalid("route requires a source"))?;
+        let direct = parts
+            .next()
+            .ok_or_else(|| invalid("route requires a source"))?;
         let mut data = super::DataObject::from_route(direct, parts.collect())?;
         for selection in route.selections() {
             data.bind_selection(selection)?;
@@ -292,7 +308,9 @@ impl GovernedReader {
     pub(crate) fn with_group_index(mut self, name: &str, index: Hmac<Sha256>) -> Result<Self> {
         validate_group(name)?;
         if self.indexes.insert(name.to_owned(), index).is_some() {
-            return Err(invalid(format!("reader already holds an index key for {name:?}")));
+            return Err(invalid(format!(
+                "reader already holds an index key for {name:?}"
+            )));
         }
         self.clear_governance_cache();
         self.identity = Arc::new(());
@@ -301,15 +319,19 @@ impl GovernedReader {
 
     /// Open only the contract, retaining every business group as ciphertext.
     pub fn governance(&self, object: &GovernedObject) -> Result<GovernanceView> {
+        self.access.check_writer(object.writer())?;
         let (governance, governance_digest) = match &self.cache {
-            Some(cache) => cache.open(object, self.indexes.contains_key(GOVERNANCE_GROUP), |policy| {
-                self.verify_governance(object, policy)
-            })?,
+            Some(cache) => cache.open(
+                object,
+                self.indexes.contains_key(GOVERNANCE_GROUP),
+                |policy| self.verify_governance(object, policy),
+            )?,
             None => self.verify_governance(object, None)?.0,
         };
         Ok(GovernanceView {
             object: object.clone(),
             governance,
+            origin: Arc::clone(&self.origin),
             reader_identity: Arc::clone(&self.identity),
             governance_digest,
         })
@@ -342,7 +364,11 @@ impl GovernedReader {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        self.open_selected(admitted, selected_groups(&admitted.view.object, groups)?, None)
+        self.open_selected(
+            admitted,
+            selected_groups(&admitted.view.object, groups)?,
+            None,
+        )
     }
 
     /// Open bound data groups under a governance hash key supplied by the caller,
@@ -365,6 +391,7 @@ impl GovernedReader {
     /// The governance hash key of a bound object, derived from the governance and
     /// manifest bytes this reader decrypts. It names one object's exact governance.
     pub fn governance_hash_key(&self, view: &GovernanceView) -> Result<String> {
+        self.access.check_writer(view.object.writer())?;
         Keys::new(self, view, None).hash_key()
     }
 
@@ -375,7 +402,8 @@ impl GovernedReader {
         selected: Vec<String>,
         supplied: Option<&str>,
     ) -> Result<OpenedObject> {
-        self.check_strict(admitted, &selected)?;
+        self.access.check_writer(admitted.view.object.writer())?;
+        self.check_admission(admitted, &selected)?;
         let mut keys = Keys::new(self, &admitted.view, supplied);
         if supplied.is_some() && admitted.view.object.bound() {
             // A supplied key must name this governance whatever groups open, the
@@ -395,18 +423,27 @@ impl GovernedReader {
         if let Some(codec) = &self.codec {
             codec.opened(&opened, self.indexes.get(GOVERNANCE_GROUP))?;
         }
+        self.access.check()?;
         Ok(opened)
     }
 
-    fn check_strict(&self, admitted: &AdmittedObject, selected: &[String]) -> Result<()> {
+    fn check_admission(&self, admitted: &AdmittedObject, selected: &[String]) -> Result<()> {
+        let view = &admitted.view;
+        if !Arc::ptr_eq(&self.origin, &view.origin)
+            || (admitted.strict.is_some() && !Arc::ptr_eq(&self.identity, &view.reader_identity))
+        {
+            return Err(invalid("admission belongs to a different reader context"));
+        }
         let Some(accepted) = &admitted.strict else {
             return Ok(());
         };
-        if !Arc::ptr_eq(&self.identity, &admitted.view.reader_identity) {
-            return Err(invalid("strict acceptance belongs to a different reader context"));
-        }
-        if selected.iter().any(|name| accepted.groups.binary_search(name).is_err()) {
-            return Err(invalid("opening cannot expand the strictly accepted business groups"));
+        if selected
+            .iter()
+            .any(|name| accepted.groups.binary_search(name).is_err())
+        {
+            return Err(invalid(
+                "opening cannot expand the strictly accepted business groups",
+            ));
         }
         Ok(())
     }
@@ -435,7 +472,7 @@ impl GovernedReader {
             name,
             string_field(&object.marker, "governed_by")?,
             &bytes,
-            &block.field_hashes,
+            block,
             cipher,
             self.indexes.get(GOVERNANCE_GROUP),
         )
@@ -448,7 +485,7 @@ impl GovernedReader {
         aad: &[u8],
         rule_context: &[u8],
         prior: Option<&Governance>,
-    ) -> Result<(Map<String, Value>, usize)> {
+    ) -> Result<(Map<String, Value>, Vec<u8>)> {
         let fallback;
         let codec = if let Some(codec) = &self.codec {
             codec
@@ -498,15 +535,32 @@ impl GovernedReader {
         if name == GOVERNANCE_GROUP {
             if let Some(parts) = super::split::Parts::parse(&block.ciphertext)? {
                 let binding = object.binding.as_ref();
-                let (fields, _) = self.open_split(&parts, aad, &binding.rule_context()?, policy)?;
+                let (fields, bytes) =
+                    self.open_split(&parts, aad, &binding.rule_context()?, policy)?;
                 check_field_names(&fields, block)?;
                 if let Some(index) = self.indexes.get(name) {
                     verify_field_hashes(index, &fields, block, policy)?;
                 }
-                let bytes = canonical_bytes(&Value::Object(fields.clone()))?;
                 return Ok((fields, bytes));
             }
         }
+        #[cfg(not(feature = "fs"))]
+        if name == GOVERNANCE_GROUP && block.ciphertext.starts_with(b"\x89TNS\x01") {
+            return Err(Error::NotImplemented(
+                "split governance requires the fs feature",
+            ));
+        }
+        self.open_inline(object, name, block, aad, policy)
+    }
+
+    fn open_inline(
+        &self,
+        object: &GovernedObject,
+        name: &str,
+        block: &GroupBlock,
+        aad: &[u8],
+        policy: Option<&Governance>,
+    ) -> Result<(Map<String, Value>, Vec<u8>)> {
         let mut cipher_error = None;
         for cipher in self.groups.get(name).into_iter().flatten() {
             let bytes = match cipher.decrypt_with_aad(&block.ciphertext, aad) {
@@ -521,7 +575,14 @@ impl GovernedReader {
             let (bytes, restored) =
                 self.decode_group(object, name, block, cipher.as_ref(), bytes)?;
             #[cfg(not(feature = "fs"))]
-            let restored: Option<Map<String, Value>> = None;
+            let restored: Option<Map<String, Value>> = {
+                if name == GOVERNANCE_GROUP && bytes.starts_with(b"\x89TNG\x01") {
+                    return Err(Error::NotImplemented(
+                        "compressed governance requires the fs feature",
+                    ));
+                }
+                None
+            };
             let fields = if let Some(fields) = restored {
                 check_field_names(&fields, block)?;
                 fields
@@ -542,7 +603,8 @@ impl GovernedReader {
 /// Parse decrypted group bytes. A bound object's digests cover these exact bytes,
 /// so they must also be the one canonical encoding of what they say.
 fn decrypted_fields(bytes: &[u8], block: &GroupBlock, bound: bool) -> Result<Map<String, Value>> {
-    let source = std::str::from_utf8(bytes).map_err(|_| invalid("opened group must be UTF-8 JSON"))?;
+    let source =
+        std::str::from_utf8(bytes).map_err(|_| invalid("opened group must be UTF-8 JSON"))?;
     let value = parse_json(source)?;
     if bound && canonical_bytes(&value)? != bytes {
         return Err(invalid("a bound group's plaintext must be canonical JSON"));
@@ -558,7 +620,9 @@ fn check_field_names(fields: &Map<String, Value>, block: &GroupBlock) -> Result<
     if fields.len() != block.field_hashes.len()
         || !fields.keys().all(|f| block.field_hashes.contains_key(f))
     {
-        return Err(invalid("opened fields must match the group's signed field names"));
+        return Err(invalid(
+            "opened fields must match the group's signed field names",
+        ));
     }
     Ok(())
 }
@@ -566,7 +630,9 @@ fn check_field_names(fields: &Map<String, Value>, block: &GroupBlock) -> Result<
 /// Reuse a rule commitment only for the exact value verified under this reader's
 /// index key. Lineage, revision bindings and extensions always get fresh checks.
 fn verify_field_hashes(
-    index: &Hmac<Sha256>, fields: &Map<String, Value>, block: &GroupBlock,
+    index: &Hmac<Sha256>,
+    fields: &Map<String, Value>,
+    block: &GroupBlock,
     policy: Option<&Governance>,
 ) -> Result<()> {
     for (field, value) in fields {
@@ -583,7 +649,9 @@ fn verify_field_hashes(
         let recomputed = crate::indexing::index_token_with_template(index, field, value)?;
         let signed = &block.field_hashes[field];
         if !bool::from(recomputed.as_bytes().ct_eq(signed.as_bytes())) {
-            return Err(invalid(format!("opened {field:?} does not match its signed field hash")));
+            return Err(invalid(format!(
+                "opened {field:?} does not match its signed field hash"
+            )));
         }
     }
     Ok(())

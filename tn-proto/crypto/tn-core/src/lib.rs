@@ -25,7 +25,6 @@
 // out of scope.
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
-
 pub mod agents_policy;
 pub mod canonical;
 pub mod chain;
@@ -34,20 +33,20 @@ pub mod config;
 pub mod envelope;
 pub mod error;
 pub mod governed;
+#[cfg(feature = "fs")]
+pub mod identity;
 pub mod indexing;
 pub mod panic_guard;
 pub mod pathutil;
 pub mod providers;
+#[cfg(feature = "fs")]
+pub mod runtime;
 pub mod sealed_object;
 pub mod signing;
 pub mod storage;
 pub mod trust;
-#[cfg(feature = "fs")]
-pub mod identity;
-#[cfg(feature = "fs")]
-pub mod runtime;
 
 pub use error::{Error, Result};
 pub use panic_guard::catch_panic;
 pub use sealed_object::{GroupBlock, SealedValid};
-pub use signing::DeviceKey;
+pub use signing::{DeviceKey, PublicationSigner};

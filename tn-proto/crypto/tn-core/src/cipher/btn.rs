@@ -1,27 +1,5 @@
-//! btn cipher adapter: wraps `tn_btn::PublisherState` and `tn_btn::ReaderKit`.
-//! policy. Internal primitive â€” most readers want the high-level API instead
-//! (`tn.info()` / `tn read`); reach here directly only to drive btn
-//! encrypt/decrypt yourself.
-//!
-//! Two types:
-//!
-//! - [`BtnPublisherCipher`] â€” holds a `PublisherState`. `encrypt()` produces
-//!   wire-format ciphertext bytes. `decrypt()` either delegates to an attached
-//!   reader kit (publisher-as-reader pattern, matching Python's `.btn.mykit`)
-//!   or returns `Error::NotEntitled`.
-//! - [`BtnReaderCipher`] â€” holds a `ReaderKit` (by its wire bytes so it can
-//!   be cheaply cloned and persisted). `decrypt()` works; `encrypt()` returns
-//!   `Error::NotAPublisher`.
-//!
-//! ## Keystore layout (mirrors Python `BtnGroupCipher`)
-//!
-//! ```text
-//! <keystore>/<group>.btn.state   serialized PublisherState (SECRET)
-//! <keystore>/<group>.btn.mykit   self-kit bytes (publisher's own reader slot)
-//! ```
-//!
-//! The publisher mints a kit for itself at creation time so the same party
-//! can both write and read (the `with_reader_kit` pattern).
+//! BTN broadcast encryption. Publishers need an explicit reader kit for receipt.
+//! Retained kits allow a reader to open publications from earlier key generations.
 
 use crate::{Error, Result};
 use tn_btn::{Ciphertext, PublisherState, ReaderKit};
@@ -32,14 +10,7 @@ use tn_btn::{Ciphertext, PublisherState, ReaderKit};
 
 /// Publisher-side btn cipher.
 ///
-/// Holds a `PublisherState` for encryption.  Optionally holds one or more
-/// reader kits (wire bytes) for self-decryption, enabling the
-/// publisher-as-reader pattern used by Python's `BtnGroupCipher`.
-///
-/// Multiple kits support the rotation-with-preservation model: after
-/// `tn.rotate`, the current self-kit (post-rotation) sits alongside
-/// previous `.btn.mykit.revoked.<ts>` kits. The Runtime loads all of them
-/// and tries each on every decrypt so pre-rotation entries stay readable.
+/// Publisher state with optional reader kits for separately granted reads.
 pub struct BtnPublisherCipher {
     state: PublisherState,
     reader: Option<BtnReaderCipher>,
@@ -67,7 +38,7 @@ impl BtnPublisherCipher {
     }
 
     /// Attach multiple reader kits so that `decrypt()` works across rotation
-    /// boundaries â€” the current kit plus any preserved pre-rotation kits.
+    /// boundaries. The current kit plus any preserved pre-rotation kits.
     ///
     /// Kits are tried in order; first successful decrypt wins. Typical
     /// ordering: current kit first, then rotation-preserved kits.
@@ -154,11 +125,7 @@ impl super::GroupCipher for BtnPublisherCipher {
 /// Holds one or more parsed `ReaderKit`s. On `decrypt()`, tries each kit
 /// in order until one succeeds; returns `Error::NotEntitled` if none do.
 ///
-/// The multi-kit form is how rotation-preserving reads work: after
-/// `tn.rotate`, the post-rotation self-kit lives at `<group>.btn.mykit`
-/// and pre-rotation kits live at `<group>.btn.mykit.revoked.<ts>`. The
-/// Runtime loads all of them into a single BtnReaderCipher so
-/// `tn.read()` decrypts seamlessly across rotation boundaries.
+/// Retained kits allow access to messages from earlier epochs.
 pub struct BtnReaderCipher {
     kits: Vec<ReaderKit>,
 }
@@ -178,7 +145,7 @@ impl BtnReaderCipher {
     ///
     /// Each byte slice is a standalone `ReaderKit::to_bytes()` blob.
     /// On decrypt, kits are tried in order; the first successful decrypt
-    /// wins. Pass them in "most likely to work" order â€” for rotation
+    /// wins. Pass them in "most likely to work" order. For rotation
     /// scenarios that's usually the current kit first, revoked kits after.
     ///
     /// # Errors
@@ -231,21 +198,7 @@ impl super::GroupCipher for BtnReaderCipher {
 
     fn decrypt_with_aad(&self, ciphertext: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
         let ct = Ciphertext::from_bytes(ciphertext)?;
-        // Try each kit; first one that decrypts wins. Kits that aren't
-        // entitled for this ciphertext return tn_btn::Error::NotEntitled
-        // (or similar) â€” skip to the next.
-        //
-        // Error normalization: if EVERY kit failed with the entitlement
-        // signal, surface the upper-layer `Error::NotEntitled` variant
-        // (not `Error::Btn(tn_btn::Error::NotEntitled)`). The read path
-        // in `runtime::read_from` / `read_with_verify` only treats
-        // `Error::NotEntitled { .. }` and `Error::NotAPublisher { .. }`
-        // as "skip silently" â€” without this normalization, a reader
-        // whose multi-kit chain doesn't cover a particular row (e.g.
-        // post-rotation entry seen from a pre-rotation kit, or
-        // pre-rotation entry seen by the publisher's freshly-rotated
-        // self-kit before the rotation-preserved siblings are loaded)
-        // would crash the whole read rather than mark the group hidden.
+        // Preserve malformed input errors when no retained kit can open the row.
         let mut malformed_err: Option<Error> = None;
         for kit in &self.kits {
             match kit.decrypt_with_aad(&ct, aad) {
@@ -255,7 +208,7 @@ impl super::GroupCipher for BtnReaderCipher {
             }
         }
         // No kit decrypted. If at least one failed with a non-entitlement
-        // error (malformed wire, internal invariant), surface that â€” it
+        // error (malformed wire, internal invariant), surface that and it
         // signals data corruption, not "wrong audience." Otherwise this
         // is a clean "none of my kits cover this ciphertext."
         Err(malformed_err.unwrap_or(Error::NotEntitled {

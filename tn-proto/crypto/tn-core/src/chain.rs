@@ -8,9 +8,10 @@ pub const ZERO_HASH: &str =
     "sha256:0000000000000000000000000000000000000000000000000000000000000000";
 
 /// Input for a single group inside the row hash: ciphertext bytes + sorted field hashes.
-#[derive(Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct GroupInput {
     /// Raw ciphertext bytes (un-hex'd or un-base64'd).
+    #[serde(serialize_with = "crate::envelope::ser_b64")]
     pub ciphertext: Vec<u8>,
     /// Sorted field-name → HMAC token mapping.
     pub field_hashes: BTreeMap<String, String>,
@@ -66,21 +67,8 @@ pub fn compute_row_hash(input: &RowHashInput<'_>) -> String {
         h.update([0u8]);
     }
 
-    // 3. Groups (already sorted by BTreeMap).
-    for (gname, g) in input.groups {
-        h.update(b"group:");
-        h.update(gname.as_bytes());
-        h.update([0u8]);
-        h.update(b"ct:");
-        h.update(&g.ciphertext);
-        h.update([0u8]);
-        // field_hashes is BTreeMap → sorted.
-        for (fname, ftok) in &g.field_hashes {
-            h.update(fname.as_bytes());
-            h.update(b"=");
-            h.update(ftok.as_bytes());
-            h.update([0u8]);
-        }
+    for (name, group) in input.groups {
+        hash_group(&mut h, name, group);
     }
 
     // Build "sha256:<64 hex chars>" in one allocation rather than
@@ -93,6 +81,22 @@ pub fn compute_row_hash(input: &RowHashInput<'_>) -> String {
         .expect("32-byte digest into 64-char buffer is infallible");
     out.push_str(std::str::from_utf8(&hex_buf).expect("hex::encode_to_slice emits ASCII"));
     out
+}
+
+fn hash_group(h: &mut Sha256, gname: &str, g: &GroupInput) {
+    h.update(b"group:");
+    h.update(gname.as_bytes());
+    h.update([0u8]);
+    h.update(b"ct:");
+    h.update(&g.ciphertext);
+    h.update([0u8]);
+    // field_hashes is BTreeMap → sorted.
+    for (fname, ftok) in &g.field_hashes {
+        h.update(fname.as_bytes());
+        h.update(b"=");
+        h.update(ftok.as_bytes());
+        h.update([0u8]);
+    }
 }
 
 /// Render a JSON value the way Python's `str()` would.

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::governed::GovernedObject;
-use crate::{DeviceKey, Error, Result};
+use crate::{Error, PublicationSigner, Result};
 
 /// Independent, optional metadata registers for an object service.
 ///
@@ -45,7 +45,7 @@ impl ObjectRegisters {
     #[allow(clippy::too_many_arguments)]
     pub fn record(
         &self,
-        device: &DeviceKey,
+        device: &dyn PublicationSigner,
         action: &str,
         object: &GovernedObject,
         purpose: &str,
@@ -100,16 +100,16 @@ mod locked {
     use crate::governed::GovernedObject;
     use crate::sealed_object::verify_sealed;
     use crate::signing::signature_b64;
-    use crate::{DeviceKey, Error, Result};
+    use crate::{Error, PublicationSigner, Result};
 
-fn current_timestamp() -> String {
-    let now = time::OffsetDateTime::now_utc();
-    // "2026-04-21T12:00:00.000000Z": microseconds, Z suffix. Matches Python.
-    let fmt = time::macros::format_description!(
-        "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:6]Z"
-    );
-    now.format(&fmt).expect("formatting infallible")
-}
+    fn current_timestamp() -> String {
+        let now = time::OffsetDateTime::now_utc();
+        // "2026-04-21T12:00:00.000000Z": microseconds, Z suffix. Matches Python.
+        let fmt = time::macros::format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:6]Z"
+        );
+        now.format(&fmt).expect("formatting infallible")
+    }
 
     // Typed, closed deserialization rejects duplicate or unknown fields and
     // prevents an apparent metadata row from hiding encrypted groups/plaintext.
@@ -153,7 +153,7 @@ fn current_timestamp() -> String {
         destination: &str,
         policy_refs: &[String],
     ) -> Result<()> {
-        // The old TN hash preimage uses NUL delimiters. Reject that delimiter in
+        // The row hash uses NUL delimiters. Reject that delimiter in
         // its direct string fields; arrays remain typed under the closed schema.
         if [object_id, purpose, destination]
             .into_iter()
@@ -188,34 +188,7 @@ fn current_timestamp() -> String {
             if !line.ends_with('\n') {
                 return Err(malformed("incomplete final row; register requires repair"));
             }
-            let row: RegisterRow = serde_json::from_str(&line)
-                .map_err(|error| malformed(format!("invalid row: {error}")))?;
-            if row.event_type != event_type(&row.action)? || row.level != "info" {
-                return Err(malformed("row action, event type, or level is invalid"));
-            }
-            validate_metadata(
-                &row.object_id,
-                &row.purpose,
-                &row.destination,
-                &row.policy_refs,
-            )?;
-            if uuid::Uuid::parse_str(&row.event_id).map_or(true, |id| id.get_version_num() != 4)
-                || time::OffsetDateTime::parse(
-                    &row.timestamp,
-                    &time::format_description::well_known::Rfc3339,
-                )
-                .is_err()
-            {
-                return Err(malformed("row timestamp or event identity is invalid"));
-            }
-            let value = serde_json::to_value(&row)?;
-            let envelope = value
-                .as_object()
-                .expect("RegisterRow serializes as a JSON object");
-            let valid = verify_sealed(envelope, &BTreeMap::new());
-            if !valid.signature || !valid.row_hash {
-                return Err(malformed("row signature or hash verification failed"));
-            }
+            let row = verified_row(&line)?;
             let (sequence, previous) = next_tip(&tips, &row.event_type)?;
             // The old TN row hash excludes sequence. Check it separately for
             // every row, including genesis, instead of trusting a signed hash.
@@ -225,6 +198,38 @@ fn current_timestamp() -> String {
             tips.insert(row.event_type, (row.sequence, row.row_hash));
         }
         Ok(tips)
+    }
+
+    fn verified_row(line: &str) -> Result<RegisterRow> {
+        let row: RegisterRow = serde_json::from_str(line)
+            .map_err(|error| malformed(format!("invalid row: {error}")))?;
+        if row.event_type != event_type(&row.action)? || row.level != "info" {
+            return Err(malformed("row action, event type, or level is invalid"));
+        }
+        validate_metadata(
+            &row.object_id,
+            &row.purpose,
+            &row.destination,
+            &row.policy_refs,
+        )?;
+        if uuid::Uuid::parse_str(&row.event_id).map_or(true, |id| id.get_version_num() != 4)
+            || time::OffsetDateTime::parse(
+                &row.timestamp,
+                &time::format_description::well_known::Rfc3339,
+            )
+            .is_err()
+        {
+            return Err(malformed("row timestamp or event identity is invalid"));
+        }
+        let value = serde_json::to_value(&row)?;
+        let envelope = value
+            .as_object()
+            .expect("RegisterRow serializes as a JSON object");
+        let valid = verify_sealed(envelope, &BTreeMap::new());
+        if !valid.signature || !valid.row_hash {
+            return Err(malformed("row signature or hash verification failed"));
+        }
+        Ok(row)
     }
 
     fn next_tip<'a>(
@@ -243,7 +248,7 @@ fn current_timestamp() -> String {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn append(
         path: &Path,
-        device: &DeviceKey,
+        device: &dyn PublicationSigner,
         action: &str,
         object: &GovernedObject,
         purpose: &str,
@@ -252,6 +257,21 @@ fn current_timestamp() -> String {
     ) -> Result<()> {
         validate_metadata(object.id(), purpose, destination, policy_refs)?;
         let event_type = event_type(action)?;
+        let mut file = lock_register(path)?;
+        let tips = verified_tips(&mut file)?;
+        let (sequence, previous) = next_tip(&tips, event_type)?;
+        let public_fields = BTreeMap::from([
+            ("object_id".into(), Value::String(object.id().into())),
+            ("action".into(), Value::String(action.into())),
+            ("policy_refs".into(), serde_json::to_value(policy_refs)?),
+            ("purpose".into(), Value::String(purpose.into())),
+            ("destination".into(), Value::String(destination.into())),
+        ]);
+        let line = signed_line(device, event_type, sequence, previous, public_fields)?;
+        write_synced(&mut file, &line)
+    }
+
+    fn lock_register(path: &Path) -> Result<File> {
         if let Some(parent) = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -260,26 +280,25 @@ fn current_timestamp() -> String {
         }
         // Each call has its own handle, so the operating-system lock serializes
         // threads as well as processes, including separate service instances.
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
             .open(path)?;
         fs4::fs_std::FileExt::lock_exclusive(&file)?;
-        // File owns the lock until drop on every success/error path. No cached
-        // tail or sequence is trusted across calls or service reopenings.
-        let tips = verified_tips(&mut file)?;
-        let (sequence, previous) = next_tip(&tips, event_type)?;
+        Ok(file)
+    }
+
+    fn signed_line(
+        device: &dyn PublicationSigner,
+        event_type: &str,
+        sequence: u64,
+        previous: &str,
+        public_fields: BTreeMap<String, Value>,
+    ) -> Result<String> {
         let timestamp = current_timestamp();
         let event_id = uuid::Uuid::new_v4().to_string();
-        let public_fields = BTreeMap::from([
-            ("object_id".into(), Value::String(object.id().into())),
-            ("action".into(), Value::String(action.into())),
-            ("policy_refs".into(), serde_json::to_value(policy_refs)?),
-            ("purpose".into(), Value::String(purpose.into())),
-            ("destination".into(), Value::String(destination.into())),
-        ]);
         let row_hash = compute_row_hash(&RowHashInput {
             device_identity: device.did(),
             timestamp: &timestamp,
@@ -290,8 +309,8 @@ fn current_timestamp() -> String {
             public_fields: &public_fields,
             groups: &BTreeMap::new(),
         });
-        let signature = signature_b64(&device.sign(row_hash.as_bytes()));
-        let line = build_envelope(EnvelopeInput {
+        let signature = signature_b64(&device.sign_row(&row_hash)?);
+        build_envelope(EnvelopeInput {
             device_identity: device.did(),
             timestamp: &timestamp,
             event_id: &event_id,
@@ -303,7 +322,10 @@ fn current_timestamp() -> String {
             signature_b64: &signature,
             public_fields: public_fields.into_iter().collect::<Map<_, _>>(),
             group_payloads: BTreeMap::new(),
-        })?;
+        })
+    }
+
+    fn write_synced(file: &mut File, line: &str) -> Result<()> {
         let original_len = file.seek(SeekFrom::End(0))?;
         if let Err(write_error) = file
             .write_all(line.as_bytes())

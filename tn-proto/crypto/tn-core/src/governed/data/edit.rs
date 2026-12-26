@@ -88,7 +88,9 @@ impl DataObject {
     pub fn set_manifest(&mut self, name: &str) -> Result<()> {
         business_group(name)?;
         if !self.groups.contains_key(name) {
-            return Err(invalid(format!("manifest {name:?} must be an opened business group")));
+            return Err(invalid(format!(
+                "manifest {name:?} must be an opened business group"
+            )));
         }
         if self.manifest.as_deref() != Some(name) {
             self.manifest = Some(name.to_owned());
@@ -108,7 +110,11 @@ impl DataObject {
     }
     /// A removed manifest group leaves the next release without a manifest.
     fn drop_removed_manifest(&mut self) {
-        if self.manifest.as_ref().is_some_and(|name| !self.groups.contains_key(name)) {
+        if self
+            .manifest
+            .as_ref()
+            .is_some_and(|name| !self.groups.contains_key(name))
+        {
             self.manifest = None;
         }
     }
@@ -145,7 +151,9 @@ impl DataObject {
         let Some((group, inner)) = path.split_first() else {
             let groups = self.groups.iter();
             return Ok(Value::Object(
-                groups.map(|(name, fields)| (name.clone(), Value::Object(fields.clone()))).collect(),
+                groups
+                    .map(|(name, fields)| (name.clone(), Value::Object(fields.clone())))
+                    .collect(),
             ));
         };
         let fields = self.opened(group)?;
@@ -189,7 +197,9 @@ impl DataObject {
     /// Atomically delete a selected dictionary field or list item.
     pub fn delete_path(&mut self, path: &[Value]) -> Result<()> {
         if path.len() == 1 {
-            let name = path[0].as_str().ok_or_else(|| invalid("group requires a string"))?;
+            let name = path[0]
+                .as_str()
+                .ok_or_else(|| invalid("group requires a string"))?;
             return self.remove_group(name);
         }
         let (last, parents) = path
@@ -197,9 +207,10 @@ impl DataObject {
             .ok_or_else(|| invalid("delete requires a path"))?;
         let (group, inner) = parents.split_first().expect("two or more path elements");
         self.edit_group(group, |root| match (descend(root, inner)?, last) {
-            (Value::Object(map), Value::String(name)) => {
-                map.remove(name).map(drop).ok_or_else(|| invalid("field not found"))
-            }
+            (Value::Object(map), Value::String(name)) => map
+                .remove(name)
+                .map(drop)
+                .ok_or_else(|| invalid("field not found")),
             (Value::Array(items), Value::Number(index)) => {
                 let i = list_index(index)
                     .filter(|i| *i < items.len())
@@ -215,7 +226,11 @@ impl DataObject {
     pub fn insert_path(&mut self, path: &[Value], index: isize, value: Value) -> Result<()> {
         self.edit_list(path, "insert", |items| {
             let length = items.len() as isize;
-            let index = if index < 0 { (length + index).max(0) } else { index.min(length) };
+            let index = if index < 0 {
+                (length + index).max(0)
+            } else {
+                index.min(length)
+            };
             items.insert(index as usize, value);
             Ok(())
         })
@@ -254,7 +269,9 @@ impl DataObject {
         if step == 0 {
             return Err(invalid("slice step cannot be zero"));
         }
-        self.edit_list(path, "slice", |items| splice(items, start, stop, step, values, delete))
+        self.edit_list(path, "slice", |items| {
+            splice(items, start, stop, step, values, delete)
+        })
     }
     /// Apply `edit` to the list a path selects inside one opened group.
     fn edit_list(
@@ -267,7 +284,13 @@ impl DataObject {
         let Some((group, inner)) = path.split_first() else {
             return Err(not_a_list());
         };
-        self.edit_group(group, |root| edit(descend(root, inner)?.as_array_mut().ok_or_else(not_a_list)?))
+        self.edit_group(group, |root| {
+            edit(
+                descend(root, inner)?
+                    .as_array_mut()
+                    .ok_or_else(not_a_list)?,
+            )
+        })
     }
     /// The opened group a path's first element names.
     fn opened(&self, group: &Value) -> Result<&Map<String, Value>> {
@@ -277,8 +300,15 @@ impl DataObject {
             .ok_or_else(|| invalid("data path not found"))
     }
     /// Apply `edit` to a copy of one opened group; validate and store it only on success.
-    fn edit_group(&mut self, group: &Value, edit: impl FnOnce(&mut Value) -> Result<()>) -> Result<()> {
-        let name = group.as_str().ok_or_else(|| invalid("data path not found"))?.to_owned();
+    fn edit_group(
+        &mut self,
+        group: &Value,
+        edit: impl FnOnce(&mut Value) -> Result<()>,
+    ) -> Result<()> {
+        let name = group
+            .as_str()
+            .ok_or_else(|| invalid("data path not found"))?
+            .to_owned();
         let mut root = Value::Object(self.opened(group)?.clone());
         edit(&mut root)?;
         let Value::Object(fields) = root else {
@@ -310,6 +340,27 @@ fn assign(parent: &mut Value, key: &Value, value: Value) -> Result<()> {
     Ok(())
 }
 
+fn slice_bounds(
+    length: usize,
+    start: Option<isize>,
+    stop: Option<isize>,
+    stride: isize,
+) -> (isize, isize) {
+    let n = length as isize;
+    let bound = |value: Option<isize>, default: isize| {
+        value
+            .map(|v| if v < 0 { n.saturating_add(v) } else { v })
+            .unwrap_or(default)
+            .clamp(
+                if stride > 0 { 0 } else { -1 },
+                if stride > 0 { n } else { n - 1 },
+            )
+    };
+    let start = bound(start, if stride > 0 { 0 } else { n - 1 });
+    let stop = bound(stop, if stride > 0 { n } else { -1 });
+    (start, stop)
+}
+
 /// Python's slice assignment or deletion on one list; `step` is nonzero.
 fn splice(
     items: &mut Vec<Value>,
@@ -319,15 +370,7 @@ fn splice(
     values: Vec<Value>,
     delete: bool,
 ) -> Result<()> {
-    let n = items.len() as isize;
-    let bound = |value: Option<isize>, default: isize| {
-        value
-            .map(|v| if v < 0 { n.saturating_add(v) } else { v })
-            .unwrap_or(default)
-            .clamp(if step > 0 { 0 } else { -1 }, if step > 0 { n } else { n - 1 })
-    };
-    let start = bound(start, if step > 0 { 0 } else { n - 1 });
-    let stop = bound(stop, if step > 0 { n } else { -1 });
+    let (start, stop) = slice_bounds(items.len(), start, stop, step);
     if step == 1 {
         let replacement = if delete { Vec::new() } else { values };
         items.splice(start as usize..stop.max(start) as usize, replacement);
@@ -350,7 +393,9 @@ fn splice(
         return Ok(());
     }
     if indices.len() != values.len() {
-        return Err(invalid("extended slice assignment requires matching lengths"));
+        return Err(invalid(
+            "extended slice assignment requires matching lengths",
+        ));
     }
     for (i, value) in indices.into_iter().zip(values) {
         items[i] = value;

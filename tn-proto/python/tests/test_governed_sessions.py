@@ -384,3 +384,25 @@ def test_authorization_callback_can_close_its_session_from_another_thread():
     assert reader.open(admitted, ["default"]).groups["default"]["amount"] == 42
     with pytest.raises(tn.governed.SessionClosed):
         session.open(admitted, ["default"])
+
+
+def test_configured_writers_apply_before_governance_reuse(tmp_path, monkeypatch):
+    import yaml
+    from tn.signing import DeviceKey
+
+    monkeypatch.setenv("TN_GOVERNANCE_CACHE", "on")
+    path, writer = configured_session_files(tmp_path)
+    with tn.Session.from_config(path) as source:
+        signed = make_object(source)
+    settings = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for allowed in [DeviceKey.generate().did, writer]:
+        settings["trust"] = {"writers": [allowed]}
+        path.write_text(yaml.safe_dump(settings), encoding="utf-8")
+        with tn.Session.from_config(path) as recipient:
+            verified = recipient.verify(bytes(signed))
+            for _ in range(2):
+                if allowed == writer:
+                    assert recipient.governance(verified).object.id == signed.id
+                else:
+                    with pytest.raises(tn.governed.UseDenied, match="trust list"):
+                        recipient.governance(verified)

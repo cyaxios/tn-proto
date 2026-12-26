@@ -18,13 +18,21 @@ pub struct FsStorage;
 
 impl FsStorage {
     /// Create a filesystem reader.
-    pub fn new() -> Self { Self }
+    pub fn new() -> Self {
+        Self
+    }
 }
 
 impl Storage for FsStorage {
-    fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> { std::fs::read(path) }
-    fn exists(&self, path: &Path) -> bool { path.exists() }
+    fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
+        std::fs::read(path)
+    }
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
     fn list(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
-        std::fs::read_dir(dir)?.map(|entry| entry.map(|item| item.path())).collect()
+        std::fs::read_dir(dir)?
+            .map(|entry| entry.map(|item| item.path()))
+            .collect()
     }
 }

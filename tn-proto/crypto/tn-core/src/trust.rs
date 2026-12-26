@@ -9,42 +9,13 @@ const ED25519_MULTICODEC: [u8; 2] = [0xed, 0x01];
 /// Python uses the same wire strings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TrustReason {
-    /// Malformed canonical JSON, an unsupported version, or an unknown field
-    /// in a versioned security statement.
+    /// A statement could not be decoded.
     StatementInvalid,
-    /// An otherwise valid statement is outside its acceptance window.
-    StatementExpired,
     /// The signature does not verify under the complete Ed25519 DID named by
     /// the statement or package.
     SignatureInvalid,
     /// The identifier is not a canonical Ed25519 `did:key`.
     DidInvalid,
-    /// The signing identity does not match the statement's asserted signer.
-    DidSignerMismatch,
-    /// The outer package signer and the inner statement subject differ.
-    OuterInnerSignerMismatch,
-    /// The statement or package names a different recipient.
-    WrongRecipient,
-    /// Ceremony or group scope does not match the receiver's expectation.
-    ScopeMismatch,
-    /// A package body member does not match its signed digest index.
-    BodyDigestMismatch,
-    /// A reader proof requires a challenge that is not retained.
-    ChallengeMissing,
-    /// The bound challenge is outside its acceptance window.
-    ChallengeExpired,
-    /// The bound challenge was already consumed.
-    ChallengeReplayed,
-    /// A replayed nonce or scope arrived with different canonical bytes.
-    ReplayConflict,
-    /// The purpose-specific key binding is invalid.
-    BindingInvalid,
-    /// The authenticated principal is not authorized by receiver-local policy.
-    UntrustedPrincipal,
-    /// An authority assertion regressed to a lower path epoch.
-    EpochRollback,
-    /// A conflicting assertion arrived at the already-pinned epoch.
-    EpochConflict,
 }
 
 impl TrustReason {
@@ -52,22 +23,8 @@ impl TrustReason {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::StatementInvalid => "statement_invalid",
-            Self::StatementExpired => "statement_expired",
             Self::SignatureInvalid => "signature_invalid",
             Self::DidInvalid => "did_invalid",
-            Self::DidSignerMismatch => "did_signer_mismatch",
-            Self::OuterInnerSignerMismatch => "outer_inner_signer_mismatch",
-            Self::WrongRecipient => "wrong_recipient",
-            Self::ScopeMismatch => "scope_mismatch",
-            Self::BodyDigestMismatch => "body_digest_mismatch",
-            Self::ChallengeMissing => "challenge_missing",
-            Self::ChallengeExpired => "challenge_expired",
-            Self::ChallengeReplayed => "challenge_replayed",
-            Self::ReplayConflict => "replay_conflict",
-            Self::BindingInvalid => "binding_invalid",
-            Self::UntrustedPrincipal => "untrusted_principal",
-            Self::EpochRollback => "epoch_rollback",
-            Self::EpochConflict => "epoch_conflict",
         }
     }
 }
@@ -108,60 +65,6 @@ impl std::fmt::Display for TrustError {
 }
 
 impl std::error::Error for TrustError {}
-
-/// Identity and scope established by a verified key-binding proof.
-///
-/// APIs that accept a verified principal re-check this retained scope
-/// against their own receiver, ceremony, and group before acting on it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifiedPrincipal {
-    /// Complete Ed25519 `did:key` of the proven subject.
-    pub did: String,
-    /// Proof purpose: `jwe-reader`, `hibe-reader`, or `hibe-authority`.
-    pub purpose: String,
-    /// DID the proof was addressed to.
-    pub audience_did: String,
-    /// Ceremony scope the proof binds.
-    pub ceremony_id: String,
-    /// Group scope the proof binds.
-    pub group: String,
-    /// `sha256:<hex>` over the complete signed proof statement.
-    pub proof_digest: String,
-    /// Canonical UTC issuance timestamp of the proof.
-    pub issued_at: String,
-    /// Canonical UTC expiry timestamp of the proof.
-    pub expires_at: String,
-}
-
-/// A verified principal together with its bound X25519 public key.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifiedJweBinding {
-    /// The verified subject and its retained scope.
-    pub principal: VerifiedPrincipal,
-    /// The proven 32-byte X25519 public key.
-    pub public_key: [u8; 32],
-    /// `sha256:<hex>` over the raw public key bytes.
-    pub public_key_sha256: String,
-    /// `sha256:<hex>` over the complete signed proof statement.
-    pub proof_digest: String,
-    /// Digest of the publisher challenge the proof answered, when present.
-    pub challenge_digest: Option<String>,
-}
-
-/// Digest-bound result of accepting an authenticated JWE offer.
-///
-/// Registration and enrollment-response compilation consume this single
-/// value; callers cannot pair one valid binding with another offer's digest.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AcceptedOffer {
-    /// The verified DID-to-X25519 binding.
-    pub binding: VerifiedJweBinding,
-    /// `sha256:<hex>` over the canonical inner offer statement (with
-    /// signature); stable across compliant `.tnpkg` containers.
-    pub offer_digest: String,
-    /// `sha256:<hex>` over the exact retained `.tnpkg` bytes.
-    pub artifact_digest: String,
-}
 
 fn did_error(detail: impl Into<String>) -> TrustError {
     TrustError::new(TrustReason::DidInvalid, detail)

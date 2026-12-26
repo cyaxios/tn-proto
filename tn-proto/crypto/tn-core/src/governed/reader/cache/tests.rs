@@ -152,7 +152,7 @@ fn policy_hits_do_not_carry_use_decisions() {
     let f = Fixture::new();
     let reader = f
         .reader()
-        .with_governance_cache(Default::default())
+        .with_governance_cache(GovernanceCacheConfig::default())
         .unwrap();
     let usage = UseContext::new("app", "research", "read").unwrap();
     let first = f.seal(1);
@@ -172,7 +172,7 @@ fn policy_reuse_checks_writer_revision_and_each_rule() {
     let f = Fixture::new();
     let reader = f
         .reader()
-        .with_governance_cache(Default::default())
+        .with_governance_cache(GovernanceCacheConfig::default())
         .unwrap();
     reader.governance(&f.seal(1)).unwrap();
     let other = f.publish(2, &crate::DeviceKey::generate(), |_| {});
@@ -201,7 +201,7 @@ fn cached_commitments_require_exact_opened_values_and_fresh_bindings() {
     let f = Fixture::new();
     let reader = f
         .reader()
-        .with_governance_cache(Default::default())
+        .with_governance_cache(GovernanceCacheConfig::default())
         .unwrap();
     let obj = f.seal(5);
     let view = reader.governance(&obj).unwrap();
@@ -258,7 +258,7 @@ fn unindexed_readers_do_not_seed_policy_entries() {
     let reader = GovernedReader::new()
         .with_group(GOVERNANCE_GROUP, f.governance.clone())
         .unwrap()
-        .with_governance_cache(Default::default())
+        .with_governance_cache(GovernanceCacheConfig::default())
         .unwrap();
     for n in 0..2 {
         reader.governance(&f.seal(n)).unwrap();
@@ -355,7 +355,7 @@ fn idle_expiry_removes_the_policy_with_its_last_row() {
     let f = Fixture::new();
     let reader = f
         .reader()
-        .with_governance_cache(Default::default())
+        .with_governance_cache(GovernanceCacheConfig::default())
         .unwrap();
     let object = f.seal(1);
     reader.governance(&object).unwrap();
@@ -475,21 +475,29 @@ fn split_fixture() -> Fixture {
 #[test]
 fn split_rules_are_reused_only_after_authentication() {
     let f = split_fixture();
-    let reader = f.reader().with_governance_cache(Default::default()).unwrap();
+    let reader = f
+        .reader()
+        .with_governance_cache(GovernanceCacheConfig::default())
+        .unwrap();
     let usage = UseContext::new("app", "research", "read").unwrap();
     let first = f.seal(1);
     let next = f.seal(2);
     assert_ne!(first.id(), next.id());
-    reader.receive_for(&first, &usage, ["data"], [], |_| Ok(true)).unwrap();
+    reader
+        .receive_for(&first, &usage, ["data"], [], |_| Ok(true))
+        .unwrap();
     assert_eq!(f.governance.opens.load(SeqCst), 2);
     reader.governance(&first).unwrap();
     assert_eq!(f.governance.opens.load(SeqCst), 2);
-    assert!(reader.receive_for(&next, &usage, ["data"], [], |_| Ok(false)).is_err());
+    assert!(reader
+        .receive_for(&next, &usage, ["data"], [], |_| Ok(false))
+        .is_err());
     assert_eq!(f.governance.opens.load(SeqCst), 3);
     assert_eq!(reader.policy_cache_stats().unwrap().hits, 1);
     assert_eq!(f.data.opens.load(SeqCst), 1);
     let changed = f.publish(3, &f.device, |p| {
-        p.fields.insert(REQUIRED_FIELDS[0].to_owned(), json!("Review only."));
+        p.fields
+            .insert(REQUIRED_FIELDS[0].to_owned(), json!("Review only."));
     });
     reader.governance(&changed).unwrap();
     assert_eq!(f.governance.opens.load(SeqCst), 5);
@@ -497,14 +505,122 @@ fn split_rules_are_reused_only_after_authentication() {
 }
 
 #[test]
+fn reissued_split_rules_keep_the_current_revision_and_decision() {
+    let f = split_fixture();
+    let reader = f
+        .reader()
+        .with_governance_cache(GovernanceCacheConfig::default())
+        .unwrap();
+    let publish = |n| {
+        f.publish(n, &f.device, |p| {
+            p.fields
+                .insert("policy_revision".into(), json!(format!("sha256:{n:064x}")));
+        })
+    };
+    let first = reader.governance(&publish(1)).unwrap();
+    let next = reader.governance(&publish(2)).unwrap();
+    let expected = format!("sha256:{:064x}", 2);
+    assert_eq!(next.governance().revision_id(), Some(expected.as_str()));
+    assert!(!first.governance().matches_contract(next.governance()));
+    assert_ne!(first.digest().unwrap(), next.digest().unwrap());
+    let index = &reader.indexes[GOVERNANCE_GROUP];
+    let new_block = &next.object().groups[GOVERNANCE_GROUP];
+    let verify = |view: &Governance| {
+        super::super::verify_field_hashes(index, view.fields(), new_block, Some(first.governance()))
+    };
+    verify(next.governance()).unwrap();
+    assert!(verify(first.governance()).is_err());
+    let replay = reader.governance(first.object()).unwrap();
+    assert!(replay.governance().matches_contract(first.governance()));
+    let decision = next.authorize("inspect", |policy, _| {
+        Ok(policy.matches_contract(first.governance()))
+    });
+    assert!(matches!(decision, Err(crate::Error::UseDenied { .. })));
+    assert_eq!(f.data.opens.load(SeqCst), 0);
+    assert_eq!(f.governance.opens.load(SeqCst), 3);
+    let stats = reader.policy_cache_stats().unwrap();
+    assert_eq!((stats.hits, stats.misses), (1, 1));
+}
+
+#[test]
 fn split_binding_cannot_be_replayed_on_another_object() {
     let f = split_fixture();
-    let reader = f.reader().with_governance_cache(Default::default()).unwrap();
+    let reader = f
+        .reader()
+        .with_governance_cache(GovernanceCacheConfig::default())
+        .unwrap();
     let first = f.seal(1);
     let second = f.seal(2);
     reader.governance(&first).unwrap();
     let mut binding = first.binding.as_ref().clone();
     binding.id.clone_from(&second.binding.id);
-    let aad = binding.aad(GOVERNANCE_GROUP, crate::governed::binding::Input::Governance).unwrap();
-    assert!(reader.open_group(&first, GOVERNANCE_GROUP, &aad, None).is_err());
+    let aad = binding
+        .aad(
+            GOVERNANCE_GROUP,
+            crate::governed::binding::Input::Governance,
+        )
+        .unwrap();
+    assert!(reader
+        .open_group(&first, GOVERNANCE_GROUP, &aad, None)
+        .is_err());
+}
+
+fn policy_with_length(f: &Fixture, bytes: usize) -> Governance {
+    use crate::canonical::canonical_bytes;
+    let make = |n: usize| {
+        let markdown = format!("## data\n### instruction\nReview \"\u{e9}\".\n{}\n### use_for\nResearch.\n### do_not_use_for\nDisclosure.\n### consequences\nReview.\n### on_violation_or_error\nRefuse.\n", "X".repeat(n));
+        Governance::from_markdown(f.device.did(), &markdown, "test/data", "data").unwrap()
+    };
+    let size = |p: &Governance| canonical_bytes(&json!(p.fields())).unwrap().len();
+    let policy = make(bytes - size(&make(1)) + 1);
+    assert_eq!(size(&policy), bytes);
+    policy
+}
+
+#[test]
+fn split_limit_is_identical_for_cold_and_warm_reads() {
+    const LIMIT: usize = 1 << 20;
+    let f = split_fixture();
+    let mut writer = GovernedWriter::new(&f.device)
+        .with_group(GOVERNANCE_GROUP, f.governance.clone(), &[7; 32])
+        .unwrap()
+        .with_group("data", f.data.clone(), &[7; 32])
+        .unwrap();
+    writer.codec = Some(f.codec.clone());
+    for bytes in [LIMIT - 1, LIMIT, LIMIT + 1] {
+        let p = policy_with_length(&f, bytes);
+        let seal = |n: usize| {
+            writer.seal(
+                GovernedDraft::new("data", p.clone())
+                    .unwrap()
+                    .group("data", json!({"n":n}))
+                    .unwrap(),
+            )
+        };
+        if bytes > LIMIT {
+            let reason = seal(0).unwrap_err();
+            assert!(format!("{reason:?}").contains("split governance exceeds limit"));
+
+            continue;
+        }
+        let reader = f
+            .reader()
+            .with_governance_cache(GovernanceCacheConfig::default())
+            .unwrap();
+        let mut counts = vec![];
+        for n in 1..=2 {
+            let row = seal(n).unwrap();
+            let start = f.governance.opens.load(SeqCst);
+            let parsed = GovernedObject::parse(row.wire()).unwrap();
+            let view = reader.governance(&parsed).unwrap();
+            assert_eq!(view.governance().fields(), p.fields());
+            let admitted = view.authorize("inspect", |_, _| Ok(true)).unwrap();
+            let opened = reader.open(&admitted, ["data"]).unwrap();
+            assert_eq!(opened.groups()["data"]["n"], n);
+            counts.push(f.governance.opens.load(SeqCst) - start);
+            assert_eq!(reader.governance_cache_stats().unwrap().bytes, n * bytes);
+        }
+        assert_eq!(reader.policy_cache_stats().unwrap().hits, 1);
+        assert_eq!(counts, [2, 1]);
+    }
 }

@@ -133,7 +133,6 @@ impl Governance {
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.fields.get(name)
     }
-
 }
 
 pub(super) fn string_field<'a>(fields: &'a Map<String, Value>, name: &str) -> Result<&'a str> {

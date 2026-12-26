@@ -194,20 +194,10 @@ class DeviceKey:
 
     @staticmethod
     def verify(did: str, message: bytes, signature: bytes) -> bool:
-        """Verify `signature` against `message` for a did:key identity.
-
-        Accepts two curve families:
-          Ed25519 (multicodec 0xed): 32-byte public key, 64-byte raw signature.
-          secp256k1 (multicodec 0xe7): 33-byte compressed public key, 64-byte
-              raw (r||s) ECDSA signature over SHA-256(message). Kept for
-              interop with federated identity systems that standardised on
-              secp256k1 (notably ATProto). TN itself signs only Ed25519.
-        """
+        """Verify a did:key signature using Ed25519 or secp256k1."""
         if not isinstance(did, str) or not did.startswith("did:key:z"):
             return False
-        # Enrollment ceremonies use this strict decoder directly.  Keep this
-        # legacy verifier boolean and multi-curve by falling back to the
-        # secp256k1 path when the DID is not a valid Ed25519 did:key.
+
         from .trust import parse_ed25519_did_key
 
         try:

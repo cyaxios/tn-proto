@@ -56,20 +56,14 @@ impl<'de> Visitor<'de> for UniqueVisitor {
     fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
         Ok(UniqueValue(Value::Null))
     }
-    fn visit_seq<A: SeqAccess<'de>>(
-        self,
-        mut a: A,
-    ) -> std::result::Result<Self::Value, A::Error> {
+    fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> std::result::Result<Self::Value, A::Error> {
         let mut values = Vec::new();
         while let Some(value) = a.next_element::<UniqueValue>()? {
             values.push(value.0);
         }
         Ok(UniqueValue(Value::Array(values)))
     }
-    fn visit_map<A: MapAccess<'de>>(
-        self,
-        mut a: A,
-    ) -> std::result::Result<Self::Value, A::Error> {
+    fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> std::result::Result<Self::Value, A::Error> {
         let mut values = Map::new();
         while let Some(key) = a.next_key::<String>()? {
             if values.contains_key(&key) {

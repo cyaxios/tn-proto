@@ -1,17 +1,8 @@
-"""Strict trusted-principal primitives shared by enrollment ceremonies.
-
-The general :class:`tn.signing.DeviceKey` verifier intentionally retains its
-legacy multi-curve, boolean API.  Ceremony code uses the helpers in this module
-instead: only canonical Ed25519 ``did:key`` identifiers are accepted and all
-failures carry a stable :class:`TrustReason`.
-"""
+"""Canonical Ed25519 identities and signature verification."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime
 from enum import Enum
-from typing import Literal
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -25,22 +16,8 @@ class TrustReason(str, Enum):
     """Stable machine-readable reasons for trust-boundary rejection."""
 
     STATEMENT_INVALID = "statement_invalid"
-    STATEMENT_EXPIRED = "statement_expired"
     SIGNATURE_INVALID = "signature_invalid"
     DID_INVALID = "did_invalid"
-    DID_SIGNER_MISMATCH = "did_signer_mismatch"
-    OUTER_INNER_SIGNER_MISMATCH = "outer_inner_signer_mismatch"
-    WRONG_RECIPIENT = "wrong_recipient"
-    SCOPE_MISMATCH = "scope_mismatch"
-    BODY_DIGEST_MISMATCH = "body_digest_mismatch"
-    CHALLENGE_MISSING = "challenge_missing"
-    CHALLENGE_EXPIRED = "challenge_expired"
-    CHALLENGE_REPLAYED = "challenge_replayed"
-    REPLAY_CONFLICT = "replay_conflict"
-    BINDING_INVALID = "binding_invalid"
-    UNTRUSTED_PRINCIPAL = "untrusted_principal"
-    EPOCH_ROLLBACK = "epoch_rollback"
-    EPOCH_CONFLICT = "epoch_conflict"
 
 
 class TrustError(ValueError):
@@ -53,40 +30,6 @@ class TrustError(ValueError):
         self.reason = TrustReason(reason)
         self.detail = str(detail)
         super().__init__(f"{self.reason.value}: {self.detail}")
-
-
-@dataclass(frozen=True, slots=True)
-class VerifiedPrincipal:
-    """Identity and scope established by a verified key-binding proof."""
-
-    did: str
-    purpose: Literal["jwe-reader", "hibe-reader", "hibe-authority"]
-    audience_did: str
-    ceremony_id: str
-    group: str
-    proof_digest: str
-    issued_at: datetime
-    expires_at: datetime
-
-
-@dataclass(frozen=True, slots=True)
-class VerifiedJweBinding:
-    """A verified principal together with its bound X25519 public key."""
-
-    principal: VerifiedPrincipal
-    public_key: bytes
-    public_key_sha256: str
-    proof_digest: str
-    challenge_digest: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class AcceptedOffer:
-    """Digest-bound result of accepting an authenticated JWE offer."""
-
-    binding: VerifiedJweBinding
-    offer_digest: str
-    artifact_digest: str
 
 
 def _b58encode(value: bytes) -> str:
@@ -169,11 +112,8 @@ def verify_ed25519_did_signature(did: str, message: bytes, signature: bytes) -> 
 
 
 __all__ = [
-    "AcceptedOffer",
     "TrustError",
     "TrustReason",
-    "VerifiedJweBinding",
-    "VerifiedPrincipal",
     "parse_ed25519_did_key",
     "verify_ed25519_did_signature",
 ]

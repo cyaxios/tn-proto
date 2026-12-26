@@ -179,7 +179,10 @@ impl Governance {
 /// Whether `addition` joins `bindings` as a new declaration. An identical one
 /// already there adds nothing; a different declaration for the same edition
 /// record, or a full list, is refused.
-pub(super) fn check_binding_addition(bindings: &[DatasetBinding], addition: &DatasetBinding) -> Result<bool> {
+pub(super) fn check_binding_addition(
+    bindings: &[DatasetBinding],
+    addition: &DatasetBinding,
+) -> Result<bool> {
     match bindings
         .iter()
         .find(|binding| binding.edition_record_id() == addition.edition_record_id())

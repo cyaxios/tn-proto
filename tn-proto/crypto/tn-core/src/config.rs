@@ -20,98 +20,52 @@ use crate::{Error, Result};
 /// Returns `Error::ConfigEnvVarMissing` when a `${VAR}` reference has no
 /// default and the env var is not set, or `Error::ConfigEnvVarMalformed`
 /// when the syntax is invalid (no closing brace, bad variable name).
-///
-/// # Panics
-///
-/// The `chars().next().expect("non-empty")` on a multi-byte utf-8 lead is
-/// infallible: the loop only enters that branch when `bytes[i] >= 0x80`,
-/// which guarantees `&text[i..]` starts with at least one valid utf-8
-/// character. The expect documents the invariant; it cannot panic.
 pub fn substitute_env_vars(text: &str, source_path: &Path) -> Result<String> {
-    // Hand-rolled scanner. Avoids pulling in a regex dep just for this
-    // and keeps the semantics identical across all three SDKs.
-    let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b != b'$' {
-            // Append a single char (handle utf-8 by walking char-by-char
-            // when a non-ASCII lead byte appears).
-            if b < 0x80 {
-                out.push(b as char);
-                i += 1;
-            } else {
-                // Multi-byte utf-8 char: copy via the str slice.
-                let s = &text[i..];
-                let ch = s.chars().next().expect("non-empty");
-                out.push(ch);
-                i += ch.len_utf8();
-            }
-            continue;
-        }
-
-        // We're at `$`. Check for `$$` (escape) first.
-        if i + 1 < bytes.len() && bytes[i + 1] == b'$' {
-            // The `$$` collapses to a single `$` after substitution.
-            // Consume both bytes; emit one literal `$`.
+    let mut rest = text;
+    while let Some(offset) = rest.find('$') {
+        out.push_str(&rest[..offset]);
+        rest = &rest[offset..];
+        if let Some(body) = rest.strip_prefix("${") {
+            let at = text.len() - rest.len();
+            let close = body.find('}').ok_or_else(|| Error::ConfigEnvVarMalformed {
+                token: rest.chars().take(32).collect(),
+                path: source_path.into(),
+                line: line_of(text, at),
+            })?;
+            let token = &rest[..close + 3];
+            out.push_str(&expand_variable(token, source_path, || line_of(text, at))?);
+            rest = &body[close + 1..];
+        } else {
             out.push('$');
-            i += 2;
-            continue;
+            rest = rest.strip_prefix("$$").unwrap_or(&rest[1..]);
         }
-
-        // Not an escape. Is it a `${...}` reference?
-        if i + 1 >= bytes.len() || bytes[i + 1] != b'{' {
-            // Lone `$`. Pass through.
-            out.push('$');
-            i += 1;
-            continue;
-        }
-
-        // Find the closing `}`.
-        let body_start = i + 2;
-        let close = bytes[body_start..]
-            .iter()
-            .position(|&c| c == b'}')
-            .map(|p| body_start + p);
-        let Some(close) = close else {
-            return Err(Error::ConfigEnvVarMalformed {
-                token: text[i..].chars().take(32).collect(),
-                path: source_path.to_path_buf(),
-                line: line_of(text, i),
-            });
-        };
-
-        let body = &text[body_start..close];
-        let (name, default) = match body.find(":-") {
-            Some(p) => (&body[..p], Some(&body[p + 2..])),
-            None => (body, None),
-        };
-
-        if !is_valid_var_name(name) {
-            return Err(Error::ConfigEnvVarMalformed {
-                token: text[i..=close].to_string(),
-                path: source_path.to_path_buf(),
-                line: line_of(text, i),
-            });
-        }
-
-        match std::env::var(name) {
-            Ok(v) => out.push_str(&v),
-            Err(_) => match default {
-                Some(d) => out.push_str(d),
-                None => {
-                    return Err(Error::ConfigEnvVarMissing {
-                        var: name.to_string(),
-                        path: source_path.to_path_buf(),
-                        line: line_of(text, i),
-                    });
-                }
-            },
-        }
-        i = close + 1;
     }
+    out.push_str(rest);
     Ok(out)
+}
+
+fn expand_variable(token: &str, path: &Path, line: impl Fn() -> usize) -> Result<String> {
+    let body = &token[2..token.len() - 1];
+    let (name, default) = body
+        .split_once(":-")
+        .map_or((body, None), |(k, v)| (k, Some(v)));
+    if !is_valid_var_name(name) {
+        return Err(Error::ConfigEnvVarMalformed {
+            token: token.into(),
+            path: path.into(),
+            line: line(),
+        });
+    }
+    std::env::var(name).or_else(|_| {
+        default
+            .map(str::to_owned)
+            .ok_or_else(|| Error::ConfigEnvVarMissing {
+                var: name.into(),
+                path: path.into(),
+                line: line(),
+            })
+    })
 }
 
 fn is_valid_var_name(name: &str) -> bool {
@@ -222,7 +176,7 @@ pub struct Config {
     pub device: Device,
     /// Groups indexed by name.
     pub groups: BTreeMap<String, GroupSpec>,
-    /// Writer identities to validate during configuration loading.
+    /// A nonempty list restricts receipt to these validated signing identities.
     #[serde(default)]
     pub trust: Trust,
 }
@@ -253,33 +207,11 @@ pub fn parse(yaml: &str) -> Result<Config> {
     Ok(cfg)
 }
 
-const PARENT_OWNED_KEYS: &[&str] = &["device", "keystore", "groups"];
+const PARENT_OWNED_KEYS: &[&str] = &["device", "keystore", "groups", "trust"];
 const MAX_EXTENDS_DEPTH: usize = 8;
 
-fn is_absolute_xplat(p: &str) -> bool {
-    if Path::new(p).is_absolute() {
-        return true;
-    }
-    let bytes = p.as_bytes();
-    if bytes.len() >= 3 {
-        let drive = bytes[0];
-        if (drive.is_ascii_alphabetic())
-            && bytes[1] == b':'
-            && (bytes[2] == b'/' || bytes[2] == b'\\')
-        {
-            return true;
-        }
-    }
-    false
-}
-
 fn absolutize_path_str(p: &str, base: &Path) -> String {
-    let pp = Path::new(p);
-    let joined = if is_absolute_xplat(p) {
-        pp.to_path_buf()
-    } else {
-        base.join(pp)
-    };
+    let joined = crate::pathutil::resolve(base, Path::new(p));
     normalize_path(&joined).to_string_lossy().into_owned()
 }
 
@@ -397,44 +329,7 @@ fn resolve_extends_value(
     };
     let parent_dir = yaml_path.parent().unwrap_or(Path::new("."));
     let parent_path = parent_dir.join(&extends_str);
-
-    // Cycle detection on the visited-path list. We compare against both
-    // the raw parent_path and the current yaml_path so a back-edge is
-    // caught regardless of where in the chain it loops to.
-    if seen.iter().any(|p| paths_equal(p, &parent_path)) {
-        return Err(Error::InvalidConfig(format!(
-            "{}: extends cycle detected (parent {} already in chain). \
-             extends: chains cannot loop back on themselves.",
-            yaml_path.display(),
-            parent_path.display(),
-        )));
-    }
-    if !storage.exists(&parent_path) {
-        return Err(Error::InvalidConfig(format!(
-            "{}: extends target {} does not exist",
-            yaml_path.display(),
-            parent_path.display(),
-        )));
-    }
-    let parent_bytes = storage.read_bytes(&parent_path).map_err(Error::Io)?;
-    let parent_text = std::str::from_utf8(&parent_bytes).map_err(|e| {
-        Error::InvalidConfig(format!(
-            "{}: extends target {} is not valid UTF-8: {}",
-            yaml_path.display(),
-            parent_path.display(),
-            e,
-        ))
-    })?;
-    let parent_expanded = substitute_env_vars(parent_text, &parent_path)?;
-    let parent_value: serde_yml::Value = serde_yml::from_str(&parent_expanded)
-        .map_err(|e| Error::Yaml(format!("{}: {e}", parent_path.display())))?;
-    let serde_yml::Value::Mapping(parent_doc) = parent_value else {
-        return Err(Error::InvalidConfig(format!(
-            "{}: expected top-level mapping",
-            parent_path.display(),
-        )));
-    };
-
+    let parent_doc = load_parent(yaml_path, &parent_path, seen, storage)?;
     seen.push(yaml_path.to_path_buf());
     let mut parent_resolved =
         resolve_extends_value(&parent_path, parent_doc, seen, depth + 1, storage)?;
@@ -446,6 +341,48 @@ fn resolve_extends_value(
     absolutize_parent_doc(&mut parent_resolved, parent_dir_abs);
 
     Ok(merge_parent_into_child(parent_resolved, &doc))
+}
+
+fn load_parent(
+    yaml_path: &Path,
+    parent_path: &Path,
+    seen: &[PathBuf],
+    storage: &dyn crate::storage::Storage,
+) -> Result<serde_yml::Mapping> {
+    if seen.iter().any(|p| paths_equal(p, parent_path)) {
+        return Err(Error::InvalidConfig(format!(
+            "{}: extends cycle detected (parent {} already in chain). \
+             extends: chains cannot loop back on themselves.",
+            yaml_path.display(),
+            parent_path.display(),
+        )));
+    }
+    if !storage.exists(parent_path) {
+        return Err(Error::InvalidConfig(format!(
+            "{}: extends target {} does not exist",
+            yaml_path.display(),
+            parent_path.display(),
+        )));
+    }
+    let parent_bytes = storage.read_bytes(parent_path).map_err(Error::Io)?;
+    let parent_text = std::str::from_utf8(&parent_bytes).map_err(|e| {
+        Error::InvalidConfig(format!(
+            "{}: extends target {} is not valid UTF-8: {}",
+            yaml_path.display(),
+            parent_path.display(),
+            e,
+        ))
+    })?;
+    let parent_expanded = substitute_env_vars(parent_text, parent_path)?;
+    let parent_value: serde_yml::Value = serde_yml::from_str(&parent_expanded)
+        .map_err(|e| Error::Yaml(format!("{}: {e}", parent_path.display())))?;
+    let serde_yml::Value::Mapping(parent_doc) = parent_value else {
+        return Err(Error::InvalidConfig(format!(
+            "{}: expected top-level mapping",
+            parent_path.display(),
+        )));
+    };
+    Ok(parent_doc)
 }
 
 /// Loose path equality good enough for cycle detection. We compare the

@@ -5,12 +5,21 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct ApplicationIdentity {
     application: String,
-    pub(crate) signer: Arc<DeviceKey>,
+    pub(crate) signer: Arc<dyn crate::PublicationSigner>,
 }
 impl ApplicationIdentity {
     /// Construct this typed provider value from explicit native configuration.
     pub fn new(application: &str, signer: Arc<DeviceKey>) -> Result<Self> {
+        Self::with_signer(application, signer)
+    }
+
+    /// Bind a provisioned signing handle to one application.
+    pub fn with_signer(
+        application: &str,
+        signer: Arc<dyn crate::PublicationSigner>,
+    ) -> Result<Self> {
         super::label(application)?;
+        super::label(signer.did())?;
         Ok(Self {
             application: application.into(),
             signer,

@@ -1,3 +1,5 @@
+#![cfg(feature = "fs")]
+
 use serde_json::json;
 use tn_core::governed::UseContext;
 use tn_core::runtime::Session;
@@ -284,5 +286,8 @@ fn agreed_verbs_keep_contracts_and_exact_publications() {
     assert_eq!(restored.forward(), object.forward());
     assert_eq!(data.forward().unwrap(), object.forward());
     assert_eq!(restored.inspect(), object.inspect());
-    assert_eq!(session.verify(restored.wire()).unwrap().forward(), object.forward());
+    assert_eq!(
+        session.verify(restored.wire()).unwrap().forward(),
+        object.forward()
+    );
 }

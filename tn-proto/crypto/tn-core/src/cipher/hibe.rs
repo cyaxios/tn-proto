@@ -1,38 +1,9 @@
 //! HIBE group encryption using the tn-hibe implementation.
 
-use crate::{Error, Result};
-
-/// Sentinel used when the `hibe` feature is off: a hibe group yields a clear
-/// `NotImplemented` from the Rust runtime rather than a build error.
-pub struct HibePlaceholder;
-
-impl super::GroupCipher for HibePlaceholder {
-    fn publication_capability(&self) -> super::PublicationCapability {
-        super::PublicationCapability::Unsupported
-    }
-
-    fn encrypt(&self, _plaintext: &[u8]) -> Result<Vec<u8>> {
-        Err(Error::NotImplemented(
-            "HIBE support is not built into this tn-core (the `hibe` feature is off)",
-        ))
-    }
-    fn decrypt(&self, _ciphertext: &[u8]) -> Result<Vec<u8>> {
-        Err(Error::NotImplemented(
-            "HIBE support is not built into this tn-core (the `hibe` feature is off)",
-        ))
-    }
-    fn kind(&self) -> &'static str {
-        "hibe"
-    }
-}
-
 #[cfg(feature = "hibe")]
 pub use real::HibeCipher;
 #[cfg(feature = "hibe")]
-pub(crate) use real::{
-    identity_to_path,
-    validate_identity_path,
-};
+pub(crate) use real::{identity_to_path, validate_identity_path};
 
 #[cfg(feature = "hibe")]
 mod real {
