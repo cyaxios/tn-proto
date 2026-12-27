@@ -308,7 +308,7 @@ impl PySession {
     fn release(
         &self,
         py: Python<'_>,
-        data: &super::data::PyData,
+        data: &Bound<'_, PyAny>,
         r#use: Option<&PyUseContext>,
         purpose: Option<&str>,
         to: Option<&str>,

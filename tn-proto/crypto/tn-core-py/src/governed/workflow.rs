@@ -5,14 +5,15 @@
 #[allow(unused_imports)]
 use super::data::*;
 use super::dataset::PyDatasetSelection;
+use super::inputs::Output;
 use super::objects::{PyGovernance, PyObject};
 use super::session::PySession;
 use super::use_context::PyUseContext;
-use super::{codec, guard, to_py, GovernedError};
+use super::{codec, guard, to_py};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
-use std::sync::{Arc, MutexGuard};
+use pyo3::types::{PyDict, PyTuple};
+use std::sync::{Arc, RwLockReadGuard, RwLockWriteGuard};
 use tn_core::governed::{DataObject, Governance, ReleaseContext, UseContext};
 use tn_core::runtime::{Publication, ReleasePlan};
 
@@ -36,7 +37,7 @@ impl ReleaseTarget {
 
 pub(super) fn release(
     publisher: &PySession,
-    data: &PyData,
+    data: &Bound<'_, PyAny>,
     py: Python<'_>,
     use_context: Option<&PyUseContext>,
     purpose: Option<&str>,
@@ -46,7 +47,7 @@ pub(super) fn release(
 ) -> PyResult<PyObject> {
     guard(|| {
         release_requested(
-            data,
+            Output::parse(data)?,
             py,
             &publisher.context,
             purpose,
@@ -61,7 +62,7 @@ pub(super) fn release(
 /// A configured release names its plan by purpose and may add a decision; an
 /// explicit release gives the complete use, the destination, and the decision.
 pub(super) fn release_requested(
-    data: &PyData,
+    data: Output<'_>,
     py: Python<'_>,
     publisher: &SessionState,
     purpose: Option<&str>,
@@ -70,6 +71,7 @@ pub(super) fn release_requested(
     decide: Option<&Bound<'_, PyAny>>,
     object_type: Option<&str>,
 ) -> PyResult<PyObject> {
+    super::calculation::check_release(py)?;
     let Some(to) = to else {
         if r#use.is_some() || object_type.is_some() {
             return Err(PyTypeError::new_err(
@@ -105,11 +107,10 @@ pub(super) fn release_requested(
     release_data(data, py, publisher, target, None, Some(decide))
 }
 
-/// Sign `data`'s successor under `target`. No object lock is held while
-/// application code decides; once the decision holds, the object stays locked,
-/// unchanged since the decision began, until the signed successor is installed.
+/// Run decisions without holding data locks. For signing, lock an edited object
+/// for writing or retain read locks on the inputs to a numeric result.
 pub(super) fn release_data(
-    data: &PyData,
+    output: Output<'_>,
     py: Python<'_>,
     publisher: &SessionState,
     target: ReleaseTarget,
@@ -117,7 +118,7 @@ pub(super) fn release_data(
     decide: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<PyObject> {
     let context = session(publisher)?;
-    let mut candidate = data.read()?;
+    let mut candidate = output.prepare(publisher, target.object_type.as_deref())?;
     let revision = candidate.revision();
     let object_type = target
         .object_type
@@ -125,7 +126,8 @@ pub(super) fn release_data(
     let callback = decide.map(|value| value.clone().unbind());
     let (result, error) = py.allow_threads(|| {
         let mut decision = ReleaseDecision {
-            data,
+            output: &output,
+            held: Vec::new(),
             publisher,
             plan: plan.as_deref(),
             callback: callback.as_ref(),
@@ -153,15 +155,16 @@ pub(super) fn release_data(
     result.map(|inner| PyObject { inner }).map_err(to_py)
 }
 
-/// The plan's authority, then the Python decision; an accepted release keeps the object locked.
+/// Preserve the decision's inputs from the last revision check through signing.
 struct ReleaseDecision<'a> {
-    data: &'a PyData,
+    output: &'a Output<'a>,
+    held: Vec<RwLockReadGuard<'a, DataObject>>,
     publisher: &'a SessionState,
     plan: Option<&'a ReleasePlan>,
     callback: Option<&'a Py<PyAny>>,
     revision: u64,
     error: Option<PyErr>,
-    accepted: Option<MutexGuard<'a, DataObject>>,
+    accepted: Option<RwLockWriteGuard<'a, DataObject>>,
 }
 
 impl ReleaseDecision<'_> {
@@ -171,9 +174,10 @@ impl ReleaseDecision<'_> {
                 return Ok(false);
             }
         }
-        let (data, publisher, callback, revision) =
-            (self.data, self.publisher, self.callback, self.revision);
+        let (output, publisher, callback, revision) =
+            (self.output, self.publisher, self.callback, self.revision);
         let accepted = &mut self.accepted;
+        let held = &mut self.held;
         native_decision(&mut self.error, || {
             let allow = Python::with_gil(|py| {
                 let allow = match callback {
@@ -187,16 +191,10 @@ impl ReleaseDecision<'_> {
                 Ok::<_, PyErr>(allow)
             })?;
             if allow {
-                let current = data
-                    .inner
-                    .lock()
-                    .map_err(|_| GovernedError::new_err("data lock poisoned"))?;
-                if current.revision() != revision {
-                    return Err(GovernedError::new_err(
-                        "object changed during governance decision; evaluate its current state again",
-                    ));
+                match output {
+                    Output::Object(data) => *accepted = Some(data.current(revision)?),
+                    Output::Numbers(inputs, _) => *held = inputs.lock()?,
                 }
-                *accepted = Some(current);
             }
             Ok(allow)
         })
@@ -516,18 +514,30 @@ impl PyWorkflow {
             })
         })
     }
-    /// Apply the release rule and any additional decision, then sign the result.
-    #[pyo3(signature = (data, *, decide=None))]
+    /// Publish data or run a synchronous calculation and publish its result.
+    /// Pass the function itself for filters so even false conditions contribute.
+    #[pyo3(signature = (data, *args, decide=None))]
     fn release(
         &self,
         py: Python<'_>,
-        data: &PyData,
+        data: &Bound<'_, PyAny>,
+        args: &Bound<'_, PyTuple>,
         decide: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyObject> {
         guard(|| {
+            super::calculation::check_release(py)?;
+            let output = if data.is_callable() {
+                super::calculation::evaluate(data, args, &self.state)?
+            } else if args.is_empty() {
+                Output::parse(data)?
+            } else {
+                return Err(PyTypeError::new_err(
+                    "only a calculation accepts extra arguments",
+                ));
+            };
             let plan = self.native.release_plan();
             release_data(
-                data,
+                output,
                 py,
                 &self.state,
                 ReleaseTarget::planned(&plan),

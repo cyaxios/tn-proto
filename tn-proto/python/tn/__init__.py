@@ -21,6 +21,7 @@ from .governed import (
     Governance,
     GovernedDraft,
     GovernedError,
+    GovernedNumber,
     GovernedObject,
     LineageVerifier,
     NotAPublisher,

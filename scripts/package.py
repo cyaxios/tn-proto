@@ -71,8 +71,13 @@ def stage_examples(dest):
     dest.mkdir()
     for name in git("ls-files", "--", (examples / "persistent_keys").as_posix()).splitlines():
         shutil.copyfile(ROOT / name, dest / Path(name).name)
-    for name in ("README.md", "_portfolio.py", "portfolio_reply.py", "portfolio_join.py", "model_request.py"):
+    for name in ("README.md", "_portfolio.py", "portfolio_reply.py", "portfolio_join.py",
+                 "model_request.py", "portfolio_arithmetic.py", "eligible_balances.py"):
         shutil.copyfile(ROOT / examples / name, dest / name)
+    for name in git("ls-files", "--", (examples / "polars_guide").as_posix()).splitlines():
+        target = dest / Path(name).relative_to(examples)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, target)
 
 
 def stage(build, dest):

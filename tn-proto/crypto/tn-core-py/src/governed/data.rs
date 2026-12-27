@@ -8,7 +8,7 @@ use super::{codec, guard, to_py, GovernedError, SessionClosed};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use serde_json::Value;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tn_core::governed::{DataObject, Inclusion};
 use tn_core::runtime::{Publication, Session};
 
@@ -40,37 +40,39 @@ fn views(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     .map(|view| view.bind(py))
 }
 #[pyclass(frozen, module = "tn.governed", name = "DataObject")]
+#[derive(Clone)]
 pub(super) struct PyData {
-    pub(super) inner: Arc<Mutex<DataObject>>,
+    pub(super) inner: Arc<RwLock<DataObject>>,
     pub(super) session: SessionState,
     pub(super) default_group: String,
 }
 impl PyData {
     pub(super) fn new(inner: DataObject, session: SessionState, default_group: String) -> Self {
         Self {
-            inner: Arc::new(Mutex::new(inner)),
+            inner: Arc::new(RwLock::new(inner)),
             session,
             default_group,
         }
     }
-    /// Borrow the object for one statement. Python code must not run under this lock.
-    fn locked(&self) -> PyResult<MutexGuard<'_, DataObject>> {
-        self.inner.try_lock().map_err(|_| {
+    /// Keep readers nonblocking while a publisher holds the write lock.
+    pub(super) fn locked(&self) -> PyResult<RwLockReadGuard<'_, DataObject>> {
+        self.inner.try_read().map_err(|_| {
+            GovernedError::new_err("object is busy publishing or its data lock is poisoned")
+        })
+    }
+    fn writable(&self) -> PyResult<RwLockWriteGuard<'_, DataObject>> {
+        self.inner.try_write().map_err(|_| {
             GovernedError::new_err("object is busy publishing or its data lock is poisoned")
         })
     }
     pub(super) fn read(&self) -> PyResult<DataObject> {
-        self.inner.try_lock().map(|v| v.clone()).map_err(|_| {
-            GovernedError::new_err("object is busy publishing or its data lock is poisoned")
-        })
+        Ok(self.locked()?.clone())
     }
     fn inclusion(&self) -> PyResult<Inclusion> {
         self.locked()?.inclusion().map_err(to_py)
     }
     fn mutate<T>(&self, f: impl FnOnce(&mut DataObject) -> tn_core::Result<T>) -> PyResult<T> {
-        let mut data = self.inner.try_lock().map_err(|_| {
-            GovernedError::new_err("object is busy publishing or its data lock is poisoned")
-        })?;
+        let mut data = self.writable()?;
         f(&mut data).map_err(to_py)
     }
     pub(super) fn checked<T>(
@@ -78,23 +80,43 @@ impl PyData {
         revision: u64,
         f: impl FnOnce(&mut DataObject) -> tn_core::Result<T>,
     ) -> PyResult<T> {
-        let mut data = self.inner.try_lock().map_err(|_| {
-            GovernedError::new_err("object is busy publishing or its data lock is poisoned")
-        })?;
+        let mut data = self.current(revision)?;
+        f(&mut data).map_err(to_py)
+    }
+
+    pub(super) fn current(&self, revision: u64) -> PyResult<RwLockWriteGuard<'_, DataObject>> {
+        let data = self.writable()?;
         if data.revision() != revision {
             return Err(GovernedError::new_err(
                 "object changed during governance decision; evaluate its current state again",
             ));
         }
-        f(&mut data).map_err(to_py)
+        Ok(data)
     }
 }
 #[pymethods]
 impl PyData {
-    fn inspect(&self) -> PyResult<PyDataState> {
+    /// Read the field named value in the primary group.
+    #[getter]
+    fn value<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.__getitem__(py, "value")
+    }
+
+    fn __getitem__<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyAny>> {
+        super::numbers::PyNumber::read(py, self, name, false)
+    }
+
+    fn __getattr__<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyAny>> {
+        if name.starts_with('_') {
+            return Err(pyo3::exceptions::PyAttributeError::new_err(name.to_owned()));
+        }
+        super::numbers::PyNumber::read(py, self, name, true)
+    }
+
+    fn inspect(&self, py: Python<'_>) -> PyResult<PyDataState> {
         guard(|| {
             Ok(PyDataState {
-                inner: self.locked()?.inspect(),
+                inner: super::calculation::read(py, self, |data| Ok(data.inspect()))?,
             })
         })
     }
@@ -106,10 +128,9 @@ impl PyData {
         group: Option<&str>,
     ) -> PyResult<Bound<'py, PyAny>> {
         guard(|| {
-            let value = self
-                .locked()?
-                .get(group.unwrap_or(&self.default_group), name)
-                .map_err(to_py)?;
+            let value = super::calculation::read(py, self, |data| {
+                data.get(group.unwrap_or(&self.default_group), name)
+            })?;
             codec::to_python(py, &value)
         })
     }
@@ -304,10 +325,8 @@ impl PyData {
         Ok(self.locked()?.has_unreleased_changes())
     }
     #[getter]
-    fn state(&self) -> PyResult<PyDataState> {
-        Ok(PyDataState {
-            inner: self.read()?,
-        })
+    fn state(&self, py: Python<'_>) -> PyResult<PyDataState> {
+        self.inspect(py)
     }
     #[getter]
     fn groups(slf: PyRef<'_, Self>) -> PyResult<Bound<'_, PyAny>> {
@@ -322,7 +341,8 @@ impl PyData {
     }
     fn _get<'py>(&self, py: Python<'py>, keys: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         guard(|| {
-            let value = self.locked()?.get_path(&path(keys)?).map_err(to_py)?;
+            let path = path(keys)?;
+            let value = super::calculation::read(py, self, |data| data.get_path(&path))?;
             codec::to_python(py, &value)
         })
     }
@@ -472,7 +492,7 @@ impl PyData {
     ) -> PyResult<PyObject> {
         guard(|| {
             release_requested(
-                self,
+                super::inputs::Output::Object(self),
                 py,
                 &self.session,
                 purpose,

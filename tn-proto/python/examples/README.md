@@ -7,8 +7,48 @@ Run these files from this directory with the TN packages installed. Each run cre
 | Task | Example | Result |
 | --- | --- | --- |
 | Return a total under a configured policy | [python portfolio_reply.py](portfolio_reply.py) | Each peer takes a turn as analyst and returns 3900 cents. |
+| Add numeric fields and publish the total | [python portfolio_arithmetic.py](portfolio_arithmetic.py) | Both signed sources and policies follow the sum. |
+| Sum eligible accounts | [python eligible_balances.py](eligible_balances.py) | Both tested accounts govern the total of 2400 cents. |
+| Filter, group and join signed tables | [Polars queries](polars_guide/README.md) | The same queries run on plain Polars and signed tables. |
 | Combine inputs from different writers | [python portfolio_join.py](portfolio_join.py) | The signed report references both source messages. |
 | Prepare a TN-Llama request offline | [python model_request.py](model_request.py) | The client prints the request digest without contacting a server. |
+
+## Adding governed numbers
+
+Each position in [portfolio_arithmetic.py](portfolio_arithmetic.py) has a numeric field named `value`. The analyst receives both positions in one workflow. The pension policy requires the reviewer to reconcile the total with the ledger. The application performs that comparison after TN verifies the reply.
+
+```python
+left = work.receive(first)
+right = work.receive(second)
+total = left.value + right.value
+reply = work.release({"total_cents": total})
+```
+
+The field name in the dictionary becomes the name in the signed reply. Use `work.release(total)` for a field named `value`. The workflow supplies the output type, purpose and destination. TN signs the result once and leaves the account fields with the inputs.
+
+Use brackets for other numeric fields, for example `position["quantity"] * position["price_cents"]`. Arithmetic and `sum()` retain the contributing objects. Inspect `total.policies`, `total.sources` and `total.dataset_bindings` before publication. For comparisons, pass a function to the workflow as shown below. Conversion of governed numbers to plain numbers raises `TypeError`. If an input changes, recalculate. Inputs must share a session and primary group.
+
+`get()` returns ordinary Python data. Use it when the application needs plaintext. Arithmetic on those plain values cannot track inputs. Use [explicit derivation](portfolio_join.py) to name additional signed inputs when assembling an output yourself.
+
+## Filtering accounts
+
+An eligibility flag affects the total even when the account contributes no money. In [eligible_balances.py](eligible_balances.py), both account policies travel with the total. Only the eligible balance contributes to the sum.
+
+```python
+def eligible_total(accounts):
+    return sum(account.balance for account in accounts if account.eligible)
+
+
+reply = work.release(eligible_total, accounts)
+```
+
+Pass the function itself so TN sees the conditions Python evaluates. The same function works on ordinary Python records. For an inline calculation, use `work.release(lambda: sum(a.balance for a in accounts if a.balance > limit.value))`. Brackets work for field names that overlap with SDK attributes.
+
+If all accounts fail the test, the signed zero carries the tested inputs. An empty list supplies no signed evidence, so the workflow refuses a bare zero. TN records field lookups, including a missing flag in `getattr(account, "eligible", False)`. Short-circuited conditions that never run add no inputs.
+
+TN tracks signed objects. When a balance and flag share a record, the record contributes one source. With separately signed flags and balances, a failed flag contributes its own source and the unread balance stays out. All contributing inputs must share a session and primary group.
+
+Keep the calculation synchronous. Evaluate conditions inside the function, including any helper calls. TN also records explicit plaintext reads such as `get()` during the call. A cached Python Boolean or a prefiltered list cannot identify the records that shaped it. Keep the signed inputs for repeated calculations.
 
 ## Request handling
 

@@ -341,3 +341,41 @@ def test_model_reader_admits_only_the_expected_signed_dataset_result(workflow, w
     wrong = client.NativeModelRelease("test", entries[1][1].id, report.id, report, [])
     with pytest.raises(ValueError, match="identities"):
         reader.open(wrong)
+
+
+def test_arithmetic_keeps_both_catalog_bindings_and_hides_audit_groups(workflow):
+    session, dag, catalog, entries = workflow
+    left, right = [receive(session, obj, selection) for _, obj, _, selection in entries]
+    spread = left["last_price"] - right["last_price"]
+    assert spread.dataset_bindings == left.dataset_bindings + right.dataset_bindings
+    publication = session.release(
+        {"spread": spread}, object_type="market.result", use=approved_use(), to="deepvest",
+        decide=lambda ctx: [s.object_id for s in ctx.sources] == [left.snapshot.id, right.snapshot.id],
+    )
+    result = receive(session, publication, use=downstream_use(), decide=lambda ctx: catalog.accepts(ctx, dag))
+    assert result.inspect().groups == {"finance": {"spread": 0}}
+    assert result.hidden_groups == [] and not publication.carried
+    assert result.dataset_bindings == spread.dataset_bindings
+    assert [p.revision_id for p in result.policies] == [e[0].id for e in entries]
+    assert [s.object_id for s in result.governance.sources] == [left.snapshot.id, right.snapshot.id]
+
+
+def test_filtered_zero_preserves_each_edition(workflow):
+    session, dag, catalog, entries = workflow
+    enrolled = {source.id for _, source, _, _ in entries}
+    session.configure_receive(
+        use=approved_use(), groups=["finance"],
+        decide=lambda ctx: ctx.writer == session.did and ctx.object.id in enrolled,
+    )
+    session.configure_release(
+        use=approved_use(), to="deepvest", object_type="market.result",
+        decide=lambda ctx: ctx.writer == session.did,
+    )
+    work = session.workflow(receive="portfolio_analysis", release="portfolio_analysis")
+    prices = [work.receive(obj, selection=selection) for _, obj, _, selection in entries]
+    result = work.release(lambda: sum(p.last_price for p in prices if p.last_price > 100))
+    opened = receive(session, result, use=downstream_use(), decide=lambda ctx: catalog.accepts(ctx, dag))
+    assert opened.get() == {"value": 0}
+    assert opened.hidden_groups == [] and not result.carried
+    assert opened.dataset_bindings == [entry[3].binding for entry in entries]
+    assert [source.object_id for source in opened.governance.sources] == [entry[1].id for entry in entries]

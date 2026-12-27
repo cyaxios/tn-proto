@@ -1,10 +1,13 @@
 //! PyO3 governed objects and independent, instance-owned sessions.
 
+mod calculation;
 mod codec;
 mod contexts;
 mod data;
 mod dataset;
+mod inputs;
 mod lineage;
+mod numbers;
 mod objects;
 mod providers;
 mod reader;
@@ -77,6 +80,7 @@ pub fn populate(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<dataset::PyDatasetSelection>()?;
     m.add_class::<lineage::PyLineageVerifier>()?;
     m.add_class::<lineage::PyVerifiedLineage>()?;
+    m.add_class::<numbers::PyNumber>()?;
     data::populate(m)?;
     providers::populate(m)?;
     for (name, exception) in [
