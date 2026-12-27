@@ -1,0 +1,13 @@
+# TN Python SDK
+
+> Keep policies and signed sources with a value for as long as another component needs to apply them.
+
+- [Development and review rules](AGENTS.md) cover ordinary Python calculations, signed publication, adapter outputs and plaintext integrations.
+- Use `work.receive(wire)` to admit an input. Use `work.release(left.value + right.value)` to publish a sum under both inputs' policies.
+- Pass a function to `work.release(eligible_total, accounts)` when a filter controls the answer. Every eligibility check can affect the total.
+- Send the signed `bytes(reply)` to its intended recipient. Trace ordinary values from `get()`, `data`, `reveal()`, model text and materialized rows to every destination, including logs and prompts. Check the policy and required actions for each use.
+- Run `python -m tn.review --json src/` on generated Python. Add `--sink partner.export` for application-specific calls. Review findings and follow calls across files manually.
+
+## Examples
+
+In `tn-proto/python/examples/` or the distribution's `example/` directory, start with `eligible_balances.py` for a signed total and `governed_outbox.py` for database effects alongside a signed receipt.

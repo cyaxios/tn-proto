@@ -113,6 +113,12 @@ In [`handle`](portfolio_reply.py), `work.receive` verifies the message and appli
 
 Receive all inputs to `derive` in the same session. Local edits keep the last signed source. Release the edits first if the report must reference that version.
 
+## Database effects and signed messages
+
+Run `python -m tn.review governed_outbox.py` from this directory. The [settlement service](governed_outbox.py) reads a sale ID and amount from a verified sale. SQLite uses the ID to look up a prior credit and stores both fields in the effects table. The checker flags both calls because the database receives ordinary Python values. Review whether internal settlement covers that lookup and storage.
+
+The outbox stores the signed receipt as bytes. Copying the sale ID into a broker header would expose it separately. Check that use against the policy even when the receipt travels with it.
+
 ## Model transport
 
 For an application that uses the OpenAI Python SDK, [configure the TN-Llama client](../../../tn-llama/README.md) once per signed input. The client submits the request and verifies the report in one call.

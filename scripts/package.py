@@ -72,7 +72,8 @@ def stage_examples(dest):
     for name in git("ls-files", "--", (examples / "persistent_keys").as_posix()).splitlines():
         shutil.copyfile(ROOT / name, dest / Path(name).name)
     for name in ("README.md", "_portfolio.py", "portfolio_reply.py", "portfolio_join.py",
-                 "model_request.py", "portfolio_arithmetic.py", "eligible_balances.py"):
+                 "model_request.py", "portfolio_arithmetic.py", "eligible_balances.py",
+                 "balance_range.py", "model_chat.py", "governed_outbox.py"):
         shutil.copyfile(ROOT / examples / name, dest / name)
     for name in git("ls-files", "--", (examples / "polars_guide").as_posix()).splitlines():
         target = dest / Path(name).relative_to(examples)
@@ -88,7 +89,7 @@ def stage(build, dest):
         for wheel in (build / part).glob("*.whl"):
             shutil.copyfile(wheel, dest / part / wheel.name)
     for name in ("VERSION", "requirements-win-x64.txt", "scripts/install.ps1", "scripts/check.py",
-                 "README.md", "tn-proto/LICENSE", "vendor/llama.cpp.LICENSE"):
+                 "README.md", "AGENTS.md", "llms.txt", "tn-proto/LICENSE", "vendor/llama.cpp.LICENSE"):
         shutil.copyfile(ROOT / name, dest / Path(name).name)
     stage_examples(dest / "example")
     (dest / "bin").mkdir()
