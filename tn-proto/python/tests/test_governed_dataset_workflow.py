@@ -159,7 +159,7 @@ def test_catalog_callbacks_are_atomic_propagate_errors_and_handle_reentry(workfl
     catalog = g.DatasetCatalog()
     for answer in [False, None, 1, "yes"]:
         with pytest.raises((g.UseDenied, TypeError)):
-            catalog.admit(old, dag, lambda _: answer)
+            catalog.admit(old, dag, lambda _, answer=answer: answer)
         assert len(catalog) == 0
     error = RuntimeError("catalog authority unavailable")
 
@@ -296,9 +296,7 @@ def signed_model_output(data, kind, fields, inputs=()):
     return result
 
 
-@pytest.mark.parametrize("with_tool", [False, True])
-@pytest.mark.parametrize("carried", [False, True])
-def test_model_reader_admits_only_the_expected_signed_dataset_result(workflow, with_tool, carried):
+def _model_exchange(workflow, with_tool, carried, fields):
     client = pytest.importorskip("tn_llama_client")
     session, dag, catalog, entries = workflow
     _, source, record, selection = entries[0]
@@ -319,7 +317,8 @@ def test_model_reader_admits_only_the_expected_signed_dataset_result(workflow, w
             "source_writer": source.writer, "source_type": source.object_type,
             "selected_sections": ["finance"], "action": approved_use().operation,
         }))
-    report = signed_model_output(data, "report.generated", {"total": 100}, tools).snapshot
+    fields = {**fields, "request_digest": digest}
+    report = signed_model_output(data, "report.generated", fields, tools).snapshot
     release = client.NativeModelRelease(
         "test", source.id, report.id, report, [], tuple(t.snapshot for t in tools),
     )
@@ -333,6 +332,16 @@ def test_model_reader_admits_only_the_expected_signed_dataset_result(workflow, w
         expected_tool_name="log", expected_tool_sections=["finance"],
         required_tools=["log"] if with_tool else [],
     )
+    return reader, release, digest, selection
+
+
+@pytest.mark.parametrize("with_tool", [False, True])
+@pytest.mark.parametrize("carried", [False, True])
+def test_model_reader_admits_only_the_expected_signed_dataset_result(workflow, with_tool, carried):
+    client = pytest.importorskip("tn_llama_client")
+    reader, release, digest, selection = _model_exchange(workflow, with_tool, carried, {"total": 100})
+    entries = workflow[3]
+    report = release.output_object
     opened = reader.open(release, expected_request_digest=digest if with_tool else None)
     assert opened.get("total") == 100 and opened.dataset_bindings == [selection.binding]
     assert opened.governance.allowed_destinations() == (None if carried else {"model", "reports"})
@@ -341,6 +350,210 @@ def test_model_reader_admits_only_the_expected_signed_dataset_result(workflow, w
     wrong = client.NativeModelRelease("test", entries[1][1].id, report.id, report, [])
     with pytest.raises(ValueError, match="identities"):
         reader.open(wrong)
+
+
+def _openai_exchange(workflow, monkeypatch, *, with_tool=False):
+    import json
+    httpx = pytest.importorskip("httpx")
+    pytest.importorskip("openai")
+    pytest.importorskip("tn_llama_client")
+    reader, release, _, _ = _model_exchange(
+        workflow, with_tool, True, {"report_html": "The total is 100."},
+    )
+    calls = []
+    reply = dict(
+        protocol="tn.llama.release.v2", run_id=release.run_id, trace=[],
+        source_object_id=release.source_object_id, output_object_id=release.output_object_id,
+        output_object=release.output_object.wire, tool_objects=[t.wire for t in release.tool_objects],
+    )
+
+    def send(self, request):
+        assert str(request.url) == "https://model.example/v1/tn/chat/completions"
+        assert request.headers["authorization"] == "Bearer test-key"
+        assert "X-Caller" not in request.headers
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, json=reply)
+
+    async def send_async(self, request):
+        return send(self, request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send_async)
+    config = dict(base_url="https://model.example/v1", api_key="test-key", model="local", reader=reader)
+    return config, calls, reply
+
+
+def test_openai_text_endpoints_verify_the_same_signed_request(workflow, monkeypatch):
+    config, calls, reply = _openai_exchange(workflow, monkeypatch, with_tool=True)
+    import openai
+    from tn_llama_client.openai import OpenAI
+
+    prompt = "Explain the total."
+    with OpenAI(**config) as client:
+        assert isinstance(client, openai.OpenAI)
+        chat = client.chat.completions.create(
+            model="local", messages=[{"role": "user", "content": prompt}], extra_headers={"X-Caller": "opaque"},
+        )
+        response = client.responses.create(model="local", input=prompt, store=False)
+        raw = client.completions.with_raw_response.create(model="local", prompt=prompt)
+        assert raw.http_response.extensions["tn"].snapshot.id == reply["output_object_id"]
+        assert raw.parse().choices[0].text == response.output_text == "The total is 100."
+        assert chat.choices[0].message.content == response.output_text
+        assert chat.tn_output_object_id == response.tn_output_object_id == reply["output_object_id"]
+        assert chat.id == response.id == reply["output_object_id"]
+        assert chat.tn_source_object_id == config["reader"].expected_source.id
+    assert len(calls) == 3 and calls[0] == calls[1] == calls[2]
+    assert calls[0]["tn_object"] == config["reader"].expected_source.wire
+    assert calls[0]["messages"] == [{"role": "user", "content": prompt}]
+
+
+def test_openai_async_admits_text_without_tool_evidence(workflow, monkeypatch):
+    import asyncio
+    config, calls, _ = _openai_exchange(workflow, monkeypatch)
+    from tn_llama_client.openai import AsyncOpenAI
+
+    async def exercise():
+        async with AsyncOpenAI(**config) as client:
+            part = {"type": "input_text", "text": "Explain the total."}
+            result = await client.responses.create(model="local", input=[{"type": "message", "role": "user", "content": [part]}])
+            chat = await client.chat.completions.create(
+                model="local", messages=[{"role": "user", "content": "Explain the total."}],
+            )
+            assert result.output_text == chat.choices[0].message.content == "The total is 100."
+
+    asyncio.run(exercise())
+    assert len(calls) == 2 and calls[0] == calls[1]
+
+
+def test_openai_refuses_unsupported_requests_before_transport(workflow, monkeypatch):
+    config, calls, _ = _openai_exchange(workflow, monkeypatch)
+    from openai import BadRequestError
+    from tn_llama_client.openai import OpenAI
+
+    with OpenAI(**config) as client:
+        with pytest.raises(ValueError, match="HTTPS"):
+            OpenAI(**{**config, "base_url": "http://model.example"})
+        for args in [
+            {"model": "other", "input": "hello"}, {"model": "local", "input": "tn-ref:private"},
+            {"model": "local", "input": "hello", "stream": True},
+            {"model": "local", "input": "hello", "temperature": 0},
+            {"model": "local", "input": "hello", "store": True},
+        ]:
+            with pytest.raises(BadRequestError):
+                client.responses.create(**args)
+        with pytest.raises(BadRequestError):
+            client.chat.completions.create(model="local", messages=[{"role": "user", "content": "hello"}] * 2)
+        with pytest.raises(BadRequestError):
+            client.embeddings.create(model="local", input="hello")
+    assert calls == []
+
+
+@pytest.mark.parametrize("with_tool", [False, True])
+def test_openai_rejects_substitution_and_denial_without_retry(workflow, monkeypatch, with_tool):
+    config, calls, reply = _openai_exchange(workflow, monkeypatch, with_tool=with_tool)
+    import openai
+    from tn_llama_client.openai import OpenAI
+
+    with OpenAI(**config) as client:
+        with pytest.raises(openai.InternalServerError):
+            client.responses.create(model="local", input="A different prompt.")
+        config["reader"].decide = lambda _: False
+        with pytest.raises(openai.PermissionDeniedError):
+            client.responses.create(model="local", input="Explain the total.")
+        config["reader"].decide = lambda _: True
+        reply["source_object_id"] = "sha256:" + "0" * 64
+        with pytest.raises(openai.InternalServerError):
+            client.responses.create(model="local", input="Explain the total.")
+    assert len(calls) == 3
+
+
+def test_openai_example_reuses_one_recipient_and_preserves_the_report(workflow, monkeypatch):
+    import runpy
+    from pathlib import Path
+    config, calls, reply = _openai_exchange(workflow, monkeypatch)
+    monkeypatch.setenv("TN_LLAMA_URL", config["base_url"])
+    monkeypatch.setenv("TN_LLAMA_KEY", config["api_key"])
+    example = runpy.run_path(str(Path(__file__).parents[1] / "examples/model_chat.py"))
+    reply["run_id"] = "untrusted-wrapper-id"
+    with example["reporting_client"](config["reader"]) as client:
+        assert example["explain_total"](client) == "The total is 100."
+        assert example["explain_total_with_responses"](client) == "The total is 100."
+        raw = client.responses.with_raw_response.create(model="portfolio", input="Explain the total.")
+        report = raw.http_response.extensions["tn"]
+        assert report.snapshot.id == raw.parse().id == reply["output_object_id"]
+        assert report.get("report_html") == raw.parse().output_text
+    assert len(calls) == 3
+
+
+def test_openai_refuses_a_signed_report_missing_the_request_digest(workflow, monkeypatch):
+    config, calls, reply = _openai_exchange(workflow, monkeypatch)
+    import openai
+    from tn_llama_client.openai import OpenAI
+
+    session, _, _, entries = workflow
+    _, source, _, selection = entries[0]
+    data = receive(session, source, selection)
+    report = signed_model_output(data, "report.generated", {"report_html": "Earlier answer."})
+    reply.update(output_object=report.snapshot.wire, output_object_id=report.snapshot.id)
+    with OpenAI(**config) as client, pytest.raises(openai.InternalServerError):
+        client.responses.create(model="local", input="Explain the total.")
+    assert len(calls) == 1
+
+
+def test_openai_does_not_follow_server_redirects_or_retry_errors(workflow, monkeypatch):
+    config, _, _ = _openai_exchange(workflow, monkeypatch)
+    import httpx
+    import openai
+    from tn_llama_client.openai import OpenAI
+
+    destinations = []
+    responses = iter([307, 503])
+
+    def reject(self, request):
+        destinations.append(str(request.url))
+        return httpx.Response(next(responses), headers={"Location": "https://other.example/"})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", reject)
+    with OpenAI(**config) as client:
+        for status in [502, 503]:
+            with pytest.raises(openai.InternalServerError) as error:
+                client.responses.create(model="local", input="Explain the total.")
+            assert error.value.status_code == status
+    assert destinations == ["https://model.example/v1/tn/chat/completions"] * 2
+
+
+def test_openai_uses_only_tn_connection_settings(workflow, monkeypatch):
+    config, calls, _ = _openai_exchange(workflow, monkeypatch)
+    from tn_llama_client.openai import OpenAI
+
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://other.example")
+    monkeypatch.setenv("OPENAI_API_KEY", "unused")
+    monkeypatch.delenv("TN_LLAMA_URL", raising=False)
+    with pytest.raises(ValueError, match="TN_LLAMA_URL"):
+        OpenAI(reader=config["reader"])
+    monkeypatch.setenv("TN_LLAMA_URL", config["base_url"])
+    monkeypatch.setenv("TN_LLAMA_KEY", config["api_key"])
+    monkeypatch.setenv("TN_LLAMA_MODEL", config["model"])
+    with OpenAI(reader=config["reader"]) as client:
+        assert client.responses.create(model="local", input="Explain the total.").output_text
+    assert len(calls) == 1
+
+
+def test_openai_preserves_tn_denial_codes_without_server_bodies(workflow, monkeypatch):
+    config, _, _ = _openai_exchange(workflow, monkeypatch)
+    import httpx
+    import openai
+    from tn_llama_client.openai import OpenAI
+
+    def deny(self, request):
+        error = {"code": "tn_report_markup_invalid", "message": "private error details"}
+        return httpx.Response(400, json={"error": error})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", deny)
+    with OpenAI(**config) as client, pytest.raises(openai.BadRequestError) as error:
+        client.responses.create(model="local", input="Explain the total.")
+    assert error.value.code == "tn_report_markup_invalid"
+    assert "private error details" not in str(error.value)
 
 
 def test_arithmetic_keeps_both_catalog_bindings_and_hides_audit_groups(workflow):

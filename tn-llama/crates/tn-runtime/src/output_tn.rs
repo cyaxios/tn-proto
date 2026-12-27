@@ -213,7 +213,7 @@ impl GovernedOutputPublisher {
             .collect::<Vec<_>>();
         self.publish(
             candidate,
-            json!({"report_html":report_html}),
+            json!({"report_html": report_html, "request_digest": request.request_digest}),
             object_type,
             request,
             &parents,

@@ -18,6 +18,7 @@ def rust_tests():
 
 def python_tests():
     run("uv", "pip", "install", "--python", PYTHON, "pytest>=8.4,<9", "joserfc==1.8.0",
+        "openai>=2.46,<3", "httpx>=0.28,<1",
         "-c", ROOT / "requirements-win-x64.txt")
     for layout, cache in (("inline", "off"), ("split", "on")):
         env = dict(os.environ, TN_GOVERNANCE_LAYOUT=layout, TN_GOVERNANCE_CACHE=cache)

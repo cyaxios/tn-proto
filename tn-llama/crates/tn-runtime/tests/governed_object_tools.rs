@@ -195,7 +195,13 @@ fn native_tool_executes_once_and_signed_result_reenters_before_report() {
             },
         )
         .unwrap();
-    assert_eq!(report.group("default").unwrap().len(), 1);
+    let content = report.group("default").unwrap();
+    assert_eq!(content.len(), 2);
+    assert_eq!(content["request_digest"], fields["request_digest"]);
+    assert_eq!(
+        content["report_html"],
+        "<p>25% drawdown. Compliance creation recorded.</p>"
+    );
     assert_eq!(
         release
             .trace

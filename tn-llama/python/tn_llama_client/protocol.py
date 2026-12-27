@@ -23,6 +23,16 @@ def build_model_request(
     object: "tn.GovernedObject", prompt: str, use: "tn.UseContext", *, destination: str,
 ) -> bytes:
     """Transport an exact native publication and complete use to the v2 endpoint."""
+    return _encode_request(_request_payload(object, prompt, use, destination=destination))
+
+
+def _encode_request(payload: dict) -> bytes:
+    return json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _request_payload(
+    object: "tn.GovernedObject", prompt: str, use: "tn.UseContext", *, destination: str,
+) -> dict:
     import tn
     if not isinstance(object, tn.GovernedObject) or not isinstance(use, tn.UseContext):
         raise TypeError("model requests require a native GovernedObject and UseContext")
@@ -31,12 +41,12 @@ def build_model_request(
     if (not isinstance(destination, str) or not destination.strip()
             or any(ord(char) < 32 or ord(char) == 127 for char in destination)):
         raise ValueError("model destination must be a nonempty string without controls")
-    return json.dumps({
+    return {
         "protocol": "tn.llama.request.v2", "tn_object": object.wire,
         "use": {"application": use.application, "purpose": use.purpose, "operation": use.operation},
         "destination": destination,
         "messages": [{"role": "user", "content": prompt}], "stream": False,
-    }, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    }
 
 
 def model_request_digest(body: bytes) -> str:
@@ -55,9 +65,12 @@ def model_request_digest(body: bytes) -> str:
         raise ValueError("request digest requires the exact native v2 request shape")
     source = tn.GovernedObject.parse(value["tn_object"])
     use = tn.UseContext(**value["use"])
-    build_model_request(source, value["messages"][0]["content"], use,
-                        destination=value["destination"])
-    bound = {"object_id": source.id, "use": value["use"],
+    _request_payload(source, value["messages"][0]["content"], use, destination=value["destination"])
+    return _payload_digest(source.id, value)
+
+
+def _payload_digest(source_id: str, value: dict) -> str:
+    bound = {"object_id": source_id, "use": value["use"],
              "destination": value["destination"], "messages": value["messages"]}
     encoded = json.dumps(bound, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return "sha256:" + hashlib.sha256(b"tn.llama.request.v2\0" + encoded.encode("utf-8")).hexdigest()

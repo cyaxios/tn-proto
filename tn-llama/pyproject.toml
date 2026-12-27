@@ -8,5 +8,8 @@ version = "2026.12.20"
 requires-python = ">=3.12"
 dependencies = ["tn-proto==2026.12.20"]
 
+[project.optional-dependencies]
+openai = ["openai>=2.46,<3", "httpx>=0.28,<1"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["python/tn_llama_client"]

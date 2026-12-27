@@ -254,6 +254,10 @@ fn native_report_retains_both_contracts_bindings_and_exact_parent() {
         data.group("default").unwrap()["report_html"],
         "<p>Maximum drawdown: 25%.</p>"
     );
+    assert_eq!(
+        data.group("default").unwrap()["request_digest"],
+        "sha256:2bc97ee3cc5d7662edb23fa1b6185b2ac5b78663e63696afa17925df7c1c9a8d"
+    );
     assert!(data.hidden_groups().is_empty());
     assert!(release
         .trace

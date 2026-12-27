@@ -491,7 +491,7 @@ class GovernedLlamaClient:
 def _denial_code(body: bytes) -> str:
     try:
         value = json.loads(body)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, UnicodeDecodeError):
         return "http_error"
     error = value.get("error") if isinstance(value, dict) else None
     if isinstance(error, dict) and isinstance(error.get("code"), str):

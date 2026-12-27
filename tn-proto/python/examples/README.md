@@ -11,6 +11,7 @@ Run these files from this directory with the TN packages installed. Each run cre
 | Sum eligible accounts | [python eligible_balances.py](eligible_balances.py) | Both tested accounts govern the total of 2400 cents. |
 | Filter, group and join signed tables | [Polars queries](polars_guide/README.md) | The same queries run on plain Polars and signed tables. |
 | Combine inputs from different writers | [python portfolio_join.py](portfolio_join.py) | The signed report references both source messages. |
+| Ask about a signed total | [OpenAI client](model_chat.py) | Chat Completions and Responses return verified text. |
 | Prepare a TN-Llama request offline | [python model_request.py](model_request.py) | The client prints the request digest without contacting a server. |
 
 ## Signed objects and Python values
@@ -81,5 +82,7 @@ In [`handle`](portfolio_reply.py), `work.receive` verifies the message and appli
 Receive all inputs to `derive` in the same session. Local edits keep the last signed source. Release the edits first if the report must reference that version.
 
 ## Model transport
+
+For an application that uses the OpenAI Python SDK, [configure the TN-Llama client](../../../tn-llama/README.md) once per signed input. The client submits the request and verifies the report in one call.
 
 Use `GovernedLlamaClient.submit_model` for an HTTP request or `build_model_request` for an application-managed transport. Pass the encrypted response to a configured `NativeOutputReader.open` for verification and admission. Keep private fields inside the signed object. The prompt travels separately.
