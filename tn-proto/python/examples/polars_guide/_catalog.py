@@ -1,4 +1,4 @@
-"""Build a local signed catalog for the Polars guide and open verified replies."""
+"""Publish signed guide tables, load their Unity assignments and verify replies."""
 
 from contextlib import contextmanager
 from hashlib import sha256
@@ -9,10 +9,10 @@ from tempfile import TemporaryDirectory
 import polars as pl
 from tn import governed as g
 from tn.providers import LocalIdentity, LocalKeys, PolicyDirectory, Providers
-from tn_polars import (
-    CompiledPolicy, EvaluatorArtifactPaths, GovernedPolars,
-    build_opa_wasm, verified_edition_entry,
-)
+from tn_catalog import UnityCatalog
+from tn_catalog.polars import load_frames
+from tn_catalog.testing import example_server
+from tn_polars import CompiledPolicy, build_opa_wasm
 
 
 COMPUTE = g.UseContext("analytics", "polars_guide", "calculate")
@@ -63,13 +63,18 @@ def evaluator(name, policy, rows, directory):
     profile.write_text(json.dumps({"dtypes": schema}), encoding="utf-8")
     hashes = [sha256(path.read_bytes()).hexdigest() for path in (spec, profile, wasm, data)]
     binding = g.EvaluatorArtifactSet(policy.revision_id, *hashes)
-    return binding, EvaluatorArtifactPaths(spec, profile, wasm, data)
+    return binding, {
+        "compiled_policy.json": spec.read_bytes(), "profile.json": profile.read_bytes(),
+        "policy.wasm": wasm.read_bytes(), "data.json": data.read_bytes(),
+    }
 
 
 class Guide:
-    def __init__(self, publisher, analyst, directory):
+    def __init__(self, publisher, analyst, directory, server):
         self.publisher, self.analyst = publisher, analyst
-        self.directory = directory
+        self.directory, self.server = directory, server
+        self.registry = UnityCatalog(server.url, server.namespace, root=server.root,
+                                     authority=publisher.did, source=server.sources.__getitem__)
         self.dag, self.catalog = g.PolicyDag(), g.DatasetCatalog()
         self.tables = {}
         self.sources = {}
@@ -77,10 +82,10 @@ class Guide:
 
     def metadata(self, draft, admin, group):
         message = self.publisher.seal(draft.into_draft(admin))
-        admitted = self.analyst.governance(message).accept(
+        admitted = self.publisher.governance(message).accept(
             use=METADATA, groups=[group], decide=lambda ctx: ctx.writer == self.publisher.did,
         )
-        return self.analyst.open(admitted, [group])
+        return self.publisher.open(admitted, [group])
 
     def contract(self, name, admin):
         draft = g.PolicyRevisionDraft.from_markdown(
@@ -90,36 +95,33 @@ class Guide:
         self.dag.admit(revision, lambda record, _: record.writer == self.publisher.did)
         return self.dag.select(revision.id, name, lambda record: record.scope == name)
 
-    def load(self, name, table):
+    def issue(self, name, table, *, edition="v1"):
         admin = g.Governance.from_markdown(
             self.publisher.did, policy_text(name), "catalog.md", "guide.rows",
         )
         policy = self.contract(name, admin)
         rows = json.loads(table.write_json())
         source = self.publisher.seal(g.GovernedDraft("guide.rows", policy).group("input", {"rows": rows}))
-        binding, paths = evaluator(name, policy, rows, self.directory)
+        binding, artifacts = evaluator(name, policy, rows, self.directory)
         draft = g.DatasetEditionDraft(
-            name, "v1", source, ["input"], [g.ContractBinding(policy.revision_id, name)],
+            name, edition, source, ["input"], [g.ContractBinding(policy.revision_id, name)],
             [COMPUTE, REPORT, REVIEW], "grant:polars-guide", [binding],
         )
         record = g.DatasetEdition.from_opened(self.metadata(draft, admin, "dataset_edition"))
         self.catalog.admit(record, self.dag, lambda item: item.writer == self.publisher.did)
-        selection = self.catalog.select(name, "v1", record.id, COMPUTE)
-        entry = verified_edition_entry(
-            name, policy.fields, policy.revision_id, selection.record.evaluator_artifacts[0], paths,
-        )
-        frame = GovernedPolars.load_from_tn(
-            bytes(source), session=self.analyst, use=COMPUTE, selection=selection,
-            group="input", policies={policy.revision_id: entry},
-            decide=lambda ctx: ctx.writer == self.publisher.did and ctx.use_context == COMPUTE
-            and ctx.object.id == selection.source_object_id and len(ctx.policies) == 1
-            and ctx.policies[0].matches_contract(policy),
-        )
-        if name == "people":
-            frame = frame.with_columns(pl.col("birthdate").cast(pl.Date))
-        self.tables[name] = frame
+        selection = self.catalog.select(name, edition, record.id, COMPUTE)
+        self.server.publish(selection, self.dag.get(policy.revision_id), bytes(source), artifacts=artifacts)
         self.sources[source.id] = name
         self.selections[name] = selection
+
+    def load(self):
+        self.tables = load_frames(
+            self.analyst, self.registry, self.selections, use=COMPUTE,
+            decide=lambda ctx: ctx.writer == self.publisher.did and ctx.object_type == "guide.rows",
+        )
+        if "people" in self.tables:
+            people = self.tables["people"]
+            self.tables["people"] = people.with_columns(pl.col("birthdate").cast(pl.Date))
 
     def publish(self, frame, to="internal"):
         if "birthdate" in frame.sources:
@@ -146,7 +148,8 @@ def signed_tables(tables):
     inputs = ["input", "policy_revision", "dataset_edition"]
     keys = LocalKeys([*inputs, "result"])
     directory = PolicyDirectory()
-    for identity, read, write in [(first, ["result"], inputs), (second, inputs, ["result"])]:
+    review = ["result", "policy_revision", "dataset_edition"]
+    for identity, read, write in [(first, review, inputs), (second, inputs, ["result"])]:
         actor = identity.resolve("analytics")
         directory.trust(actor)
         keys.assign(actor, read=read, publish=[*write, "tn.agents"])
@@ -154,8 +157,10 @@ def signed_tables(tables):
     def connect(identity):
         return Providers(identity, keys, directory).session("analytics", workflows=[])
 
-    with TemporaryDirectory() as path, connect(first) as publisher, connect(second) as analyst:
-        guide = Guide(publisher, analyst, Path(path))
+    with (TemporaryDirectory() as path, connect(first) as publisher,
+          connect(second) as analyst, example_server() as server):
+        guide = Guide(publisher, analyst, Path(path), server)
         for name, table in tables.items():
-            guide.load(name, table)
+            guide.issue(name, table)
+        guide.load()
         yield guide

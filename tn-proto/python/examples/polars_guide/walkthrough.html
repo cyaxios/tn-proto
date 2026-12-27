@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polars queries on signed data</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#142f33;--slate:#436266;--line:#c9d4cf;--blue:#075e61;--cream:#faf9f4;--orange:#a34213;--light:#fce8d5}
+body{background:var(--cream);color:var(--ink);font:16px/1.5 "Segoe UI",sans-serif;margin:auto;width:min(1180px,94%);padding:26px 12px}
+header,.heading,.tabs,.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.heading{justify-content:space-between}
+header{border-bottom:1px solid var(--ink);padding-bottom:14px}
+header b{letter-spacing:.08em;font-weight:700}
+a{color:var(--blue);text-underline-offset:4px}
+h1,h2,p{margin:0}
+h1{font:normal clamp(35px,4vw,54px)/1.1 Georgia,serif;letter-spacing:-.04em;margin:26px 0 18px}
+h2{font:normal 26px Georgia,serif;letter-spacing:-.02em}
+h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--slate);margin:18px 0 7px}
+button,label{font:600 15px "Segoe UI",sans-serif;color:var(--ink);cursor:pointer;padding:10px 15px;border:1px solid var(--line);border-radius:5px;background:transparent}
+.tabs{border-bottom:1px solid var(--line);gap:4px}
+.tabs button{border:0;border-radius:0;border-bottom:3px solid transparent;color:var(--slate);padding:11px 16px}
+.tabs button[aria-pressed=true]{border-color:var(--blue);color:var(--blue);background:#e0efeb}
+button:hover,label:hover{background:#edf0ec}
+button:focus-visible,input:focus-visible{outline:3px solid #c14f14;outline-offset:3px}
+.controls{margin:14px 0 2px;gap:6px}
+.controls:empty{display:none}
+.controls button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+.controls label{display:flex;align-items:center;gap:6px}
+input{width:18px;height:18px;accent-color:var(--blue);margin:0}
+.layout{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);gap:4%;padding:24px 0}
+article{min-width:0}
+p{color:var(--slate);max-width:70ch;margin:8px 0 14px}
+pre,code,td,th{font-family:Consolas,monospace}
+pre{font-size:14px;line-height:1.55;padding:16px 18px;border-radius:7px;background:var(--ink);color:#f7faf5;overflow:auto;tab-size:4;margin:10px 0}
+pre b{color:#91dad5}pre i{color:#ffc48e;font-style:normal}
+table{width:100%;border-collapse:collapse;background:#fff}
+td,th{text-align:left;padding:8px 10px;font-size:14px;font-weight:normal;white-space:nowrap;border-bottom:1px solid #dfe6e1}
+th{font-size:13px;background:#e7eeeb;color:var(--slate);font-weight:bold}
+tr.off td{color:#777e7b;background:#eeefeb;text-decoration:line-through}
+tr.off td.key, tr:not(.off) .key{text-decoration:none;color:var(--orange);background:var(--light)}
+tr:not(.off) .val{color:var(--blue);font-weight:bold}
+.sheet{overflow:auto;border:1px solid var(--line);border-radius:6px}
+.sheet tr:last-child td{border:0}
+.note{padding:13px 18px;background:#e3efea;border-left:3px solid var(--blue);margin:15px 0;line-height:1.55}
+.output td{font-size:15px;color:var(--blue)}
+.output.single td{font:normal 38px Georgia,serif;letter-spacing:-.01em;padding:8px 13px}
+dl{margin:8px 0 0}
+dt{font-weight:600;color:var(--slate);font-size:14px;margin:14px 0 3px}
+dd{margin:0;overflow-wrap:anywhere}
+dd code{font-size:14px}
+dd.key{color:var(--orange)}
+footer{border-top:1px solid var(--line);padding-top:12px;color:var(--slate);font-size:13px}
+@media(max-width:870px){.layout{grid-template-columns:100%;gap:20px}body{padding:18px 5px}.tabs button{padding:10px 7px;font-size:14px}pre{font-size:13px}td,th{padding:6px 8px}h1{margin:20px 0 10px}}
+</style></head>
+<body>
+<header><b>TN / POLARS</b><a href="https://docs.pola.rs/user-guide/getting-started/">Polars Getting Started guide</a></header>
+<h1>Polars queries on signed data</h1>
+<nav class="tabs" aria-label="Query" id="tabs"></nav>
+<main class="layout">
+<article><h2 id="question"></h2><p id="intro"></p><div class="controls" id="controls"></div>
+<div id="tables"></div><h3>Python query</h3><pre><code id="code"></code></pre></article>
+<article aria-live="polite"><h2>Signed result</h2><div id="result" style="margin-top:16px"></div>
+<div id="note" class="note"></div><h3>Inputs retained by TN</h3><dl id="evidence"></dl></article>
+</main>
+<footer>Each view displays a saved result from TN-Polars. The publisher verified and opened each report and compared its rows with plain Polars. The controls switch between those results locally. The data and queries for the people and family tables come from the <a href="https://docs.pola.rs/user-guide/getting-started/">Polars guide</a>. The account example uses separate balance and eligibility policies.</footer>
+<script>
+const {data:d,code}={"data": {"people": [{"name": "Alice Archer", "birthdate": "1997-01-10", "weight": 57.9, "height": 1.56}, {"name": "Ben Brown", "birthdate": "1985-02-15", "weight": 72.5, "height": 1.77}, {"name": "Chloe Cooper", "birthdate": "1983-03-22", "weight": 53.6, "height": 1.65}, {"name": "Daniel Donovan", "birthdate": "1981-04-30", "weight": 83.1, "height": 1.75}], "family": [{"name": "Ben Brown", "parent": true, "siblings": 1}, {"name": "Daniel Donovan", "parent": false, "siblings": 2}, {"name": "Alice Archer", "parent": false, "siblings": 3}, {"name": "Chloe Cooper", "parent": false, "siblings": 4}], "select": {"rows": [{"birth_year": 1997, "bmi": 23.791913214990135, "name": "Alice Archer"}, {"birth_year": 1985, "bmi": 23.14149829231702, "name": "Ben Brown"}, {"birth_year": 1983, "bmi": 19.687786960514234, "name": "Chloe Cooper"}, {"birth_year": 1981, "bmi": 27.13469387755102, "name": "Daniel Donovan"}], "columns": ["name", "birth_year", "bmi"], "fields": {"birth_year": ["people.birthdate"], "bmi": ["people.height", "people.weight"], "name": ["people.name"]}, "keys": [], "policies": ["people"], "allowed": ["internal"]}, "older": {"rows": [{"birthdate": "1985-02-15", "height": 1.77, "name": "Ben Brown", "weight": 72.5}, {"birthdate": "1983-03-22", "height": 1.65, "name": "Chloe Cooper", "weight": 53.6}, {"birthdate": "1981-04-30", "height": 1.75, "name": "Daniel Donovan", "weight": 83.1}], "columns": ["name", "birthdate", "weight", "height"], "fields": {"birthdate": ["people.birthdate"], "height": ["people.height"], "name": ["people.name"], "weight": ["people.weight"]}, "keys": ["people.birthdate"], "policies": ["people"], "allowed": ["internal"]}, "all": {"rows": [{"avg_weight": 66.78}], "columns": ["avg_weight"], "fields": {"avg_weight": ["people.weight"]}, "keys": [], "policies": ["people"], "allowed": ["internal", "public"]}, "filter": {"rows": [{"avg_weight": 69.73}], "columns": ["avg_weight"], "fields": {"avg_weight": ["people.weight"]}, "keys": ["people.birthdate"], "policies": ["people"], "allowed": ["internal"]}, "group": {"rows": [{"avg_weight": 57.9, "decade": 1990, "sample_size": 1, "tallest": 1.56}, {"avg_weight": 69.73, "decade": 1980, "sample_size": 3, "tallest": 1.77}], "columns": ["decade", "sample_size", "avg_weight", "tallest"], "fields": {"avg_weight": ["people.weight"], "decade": ["people.birthdate"], "sample_size": [], "tallest": ["people.height"]}, "keys": ["people.birthdate"], "policies": ["people"], "allowed": ["internal"]}, "join": {"rows": [{"birthdate": "1997-01-10", "height": 1.56, "name": "Alice Archer", "parent": false, "siblings": 3, "weight": 57.9}, {"birthdate": "1985-02-15", "height": 1.77, "name": "Ben Brown", "parent": true, "siblings": 1, "weight": 72.5}, {"birthdate": "1983-03-22", "height": 1.65, "name": "Chloe Cooper", "parent": false, "siblings": 4, "weight": 53.6}, {"birthdate": "1981-04-30", "height": 1.75, "name": "Daniel Donovan", "parent": false, "siblings": 2, "weight": 83.1}], "columns": ["name", "birthdate", "weight", "height", "parent", "siblings"], "fields": {"birthdate": ["people.birthdate"], "height": ["people.height"], "name": ["family.name", "people.name"], "parent": ["family.parent"], "siblings": ["family.siblings"], "weight": ["people.weight"]}, "keys": ["family.name", "people.name"], "policies": ["family", "people"], "allowed": ["internal"]}, "10": {"rows": [{"total_cents": 2400}], "columns": ["total_cents"], "fields": {"total_cents": ["balances.balance"]}, "keys": ["balances.account", "eligibility.account", "eligibility.eligible"], "policies": ["balances", "eligibility"], "allowed": ["internal"]}, "00": {"rows": [{"total_cents": 0}], "columns": ["total_cents"], "fields": {"total_cents": ["balances.balance"]}, "keys": ["balances.account", "eligibility.account", "eligibility.eligible"], "policies": ["balances", "eligibility"], "allowed": ["internal"]}, "01": {"rows": [{"total_cents": 1500}], "columns": ["total_cents"], "fields": {"total_cents": ["balances.balance"]}, "keys": ["balances.account", "eligibility.account", "eligibility.eligible"], "policies": ["balances", "eligibility"], "allowed": ["internal"]}, "11": {"rows": [{"total_cents": 3900}], "columns": ["total_cents"], "fields": {"total_cents": ["balances.balance"]}, "keys": ["balances.account", "eligibility.account", "eligibility.eligible"], "policies": ["balances", "eligibility"], "allowed": ["internal"]}}, "code": {"measurements": "def measurements(df):\n    return df.select(\n        pl.col(\"name\"),\n        pl.col(\"birthdate\").dt.year().alias(\"birth_year\"),\n        (pl.col(\"weight\") / (pl.col(\"height\") ** 2)).alias(\"bmi\"),\n    )\n", "born_before_1990": "def born_before_1990(df):\n    return df.filter(pl.col(\"birthdate\").dt.year() < 1990)\n", "average_weight": "def average_weight(df):\n    return df.select(pl.col(\"weight\").mean().round(2).alias(\"avg_weight\"))\n", "by_decade": "def by_decade(df):\n    return df.group_by(\n        (pl.col(\"birthdate\").dt.year() // 10 * 10).alias(\"decade\"),\n        maintain_order=True,\n    ).agg(\n        pl.len().alias(\"sample_size\"),\n        pl.col(\"weight\").mean().round(2).alias(\"avg_weight\"),\n        pl.col(\"height\").max().alias(\"tallest\"),\n    )\n", "with_family": "def with_family(df, df2):\n    return df.join(df2, on=\"name\", how=\"left\")\n", "eligible_total": "def eligible_total(balances, eligibility):\n    return (\n        balances.join(eligibility, on=\"account\", how=\"left\")\n        .filter(pl.col(\"eligible\"))\n        .select(pl.col(\"balance\").sum().alias(\"total_cents\"))\n    )\n", "reports": "def reports(people, family, balances, eligibility):\n    older = born_before_1990(people)\n    return {\n        \"Measurements\": measurements(people),\n        \"Born before 1990\": older,\n        \"Average weight for everyone\": average_weight(people),\n        \"Average weight for people born before 1990\": average_weight(older),\n        \"By decade\": by_decade(people),\n        \"Family details\": with_family(people, family),\n        \"Eligible balances\": eligible_total(balances, eligibility),\n    }\n", "tables": "def tables():\n    people = pl.DataFrame({\n        \"name\": [\"Alice Archer\", \"Ben Brown\", \"Chloe Cooper\", \"Daniel Donovan\"],\n        \"birthdate\": [\"1997-01-10\", \"1985-02-15\", \"1983-03-22\", \"1981-04-30\"],\n        \"weight\": [57.9, 72.5, 53.6, 83.1],\n        \"height\": [1.56, 1.77, 1.65, 1.75],\n    }).with_columns(pl.col(\"birthdate\").str.to_date())\n    family = pl.DataFrame({\n        \"name\": [\"Ben Brown\", \"Daniel Donovan\", \"Alice Archer\", \"Chloe Cooper\"],\n        \"parent\": [True, False, False, False],\n        \"siblings\": [1, 2, 3, 4],\n    })\n    balances = pl.DataFrame({\"account\": [\"A\", \"B\"], \"balance\": [2400, 1500]})\n    eligibility = pl.DataFrame({\"account\": [\"B\", \"A\"], \"eligible\": [False, True]})\n    return dict(people=people, family=family, balances=balances, eligibility=eligibility)\n"}};
+const el=id=>document.getElementById(id);
+const options={filter:'Filter and mean',select:'Select',group:'Group by decade',join:'Left join',accounts:'Eligible balances'};
+const titles={
+filter:['Whose weight counts?','The people table records weight in kilograms. Switch the date filter to see how a column omitted from the mean affects its use.'],
+select:['Which fields determine BMI?','The query divides weight in kilograms by height in metres squared. Compare those inputs with the source of birth year.'],
+group:['Who belongs to each decade?','Birth year determines each group. Polars keeps the groups in the order they first occur in the table.'],
+join:['How do family details match?','The two tables list the same people in different orders. A left join keeps every person and matches family details by name.'],
+accounts:['Which balances count?','The balances stay fixed. Change either flag in the separately signed eligibility table and check the total in cents.']};
+const notes={
+filter:'Alice’s 1997 birthdate excludes her weight. Her birthdate still helps determine the mean. The example policy limits results based on birthdate to internal use.',
+all:'All four weights contribute. The example policy treats weight as public and requires at least two contributors for a public mean. This result qualifies.',
+select:'Each BMI depends on height and weight. Birthdate supplies the year. Names and birth years keep this report internal under the sample policy.',
+group:'Alice is the only person born in the 1990s. The other three form the 1980s group. Even a count depends on which group a person enters.',
+join:'Alice is first in the people table and third in the family table. The match gives her three siblings. The signed result records the name column from each table.',
+accounts:'The two account columns determine the match. The eligibility flag determines which balances enter the sum. Both signed policies travel with the result, even at zero.'};
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const val=(x,k)=>k==='bmi'?x.toFixed(6):k==='avg_weight'?x.toFixed(2):esc(x);
+let tab='filter',filter=true,flags={A:true,B:false};
+function table(rows,cols,keys=[],vals=[],excluded=()=>false,style=''){
+ const tr=rows.map(r=>'<tr class="'+(excluded(r)?'off':'')+'">'+cols.map(k=>'<td class="'+(keys.includes(k)?'key':vals.includes(k)?'val':'')+'">'+val(r[k],k)+'</td>').join('')+'</tr>').join('');
+ return '<div class="sheet '+style+'"><table><thead><tr>'+cols.map(k=>'<th>'+k+'</th>').join('')+'</tr></thead><tbody>'+tr+'</tbody></table></div>'
+}
+function marked(src){
+ return esc(src.trim()).replace(/("[^"]*"|\bdef\b|\breturn\b|\bpl\b)/g,s=>s.startsWith('"')?'<i>'+s+'</i>':'<b>'+s+'</b>')
+}
+function btn(s,selected){const b=document.createElement('button');b.textContent=s;b.setAttribute('aria-pressed',selected);return b}
+function setTab(t){
+ tab=t;
+ for(const b of el('tabs').children)b.setAttribute('aria-pressed',b.dataset.key===t);
+ [el('question').textContent,el('intro').textContent]=titles[t];
+ const box=el('controls');box.replaceChildren();
+ if(t==='filter'){
+  for(const [text,v] of [['Everyone',false],['Born before 1990',true]]){
+   const b=btn(text,v===filter);
+   b.onclick=()=>{filter=v;for(const n of box.children)n.setAttribute('aria-pressed',n===b);render()};box.append(b)
+  }
+ }
+ if(t==='accounts')for(const id of ['A','B']){
+  const label=document.createElement('label'),c=document.createElement('input');
+  c.type='checkbox';c.checked=flags[id];c.onchange=()=>{flags[id]=c.checked;render()};
+  label.append(c,'Account '+id+' eligible');box.append(label)
+ }
+ render()
+}
+function render(){
+ let key=tab,src='',inputs='';
+ if(tab==='accounts'){
+  key=Number(flags.A)+''+Number(flags.B);src=code.eligible_total;
+  inputs='<h3>Balances in cents</h3>'+table([{account:'A',balance:2400},{account:'B',balance:1500}],['account','balance'],['account'],['balance'],r=>!flags[r.account]);
+  inputs+='<h3>Eligibility</h3>'+table(['B','A'].map(account=>({account,eligible:flags[account]})),['account','eligible'],['account','eligible'])
+ }else{
+  if(tab==='filter'&&!filter)key='all';
+  const keys={filter:['birthdate'],all:[],select:[],group:['birthdate'],join:['name']}[key];
+  const vals={filter:['weight'],all:['weight'],select:['weight','height'],group:['weight','height'],join:[]}[key];
+  inputs='<h3>People</h3>'+table(d.people,['name','birthdate','weight','height'],keys,vals,r=>key==='filter'&&r.birthdate>='1990-01-01');
+  if(tab==='join')inputs+='<h3>Family</h3>'+table(d.family,['name','parent','siblings'],['name']);
+  src={filter:code.born_before_1990+'\n'+code.average_weight+'\naverage_weight(born_before_1990(people))',all:code.average_weight+'\naverage_weight(people)',select:code.measurements,group:code.by_decade,join:code.with_family}[key];
+ }
+ const output=d[key];
+ el('tables').innerHTML=inputs;
+ el('code').innerHTML=marked(src);
+ el('result').innerHTML=table(output.rows,output.columns,[],[],()=>false,'output'+(output.columns.length===1?' single':''));
+ el('note').textContent=notes[key]||notes.accounts;
+ const fields=output.columns.map(k=>'<code>'+k+'</code> from <code>'+(output.fields[k].join(', ')||'row count')+'</code>').join('<br>');
+ const selection=output.keys.length?`<dt>${tab==="group"?"Grouping":tab==="join"?"Matching":tab==="accounts"?"Matching and filtering" :"Filtering"}</dt><dd class="key"><code>`+output.keys.join(', ')+'</code></dd>':'';
+ el('evidence').innerHTML='<dt>Values</dt><dd>'+fields+'</dd>'+selection+'<dt>Signed tables</dt><dd>'+output.policies.join(', ')+'</dd><dt>Permitted audiences</dt><dd>'+output.allowed.join(', ')+'</dd>'
+}
+for(const [t,name] of Object.entries(options)){const b=btn(name,false);b.dataset.key=t;b.onclick=()=>setTab(t);el('tabs').append(b)}
+setTab(tab);
+</script></body></html>

@@ -46,7 +46,7 @@ with signed_tables(data) as guide:
     print(received.get("rows", group="result"))
 ```
 
-The publisher signs a separate edition for each table. The analyst verifies the edition and its OPA evaluator before opening the rows. TN-Polars tracks the input columns in each expression and the columns that select or group rows. The analyst signs and encrypts the report. The publisher checks the returned editions and opens the report. This example also runs the query in plain Polars and compares the rows. TN verifies the signed report. The Python comparison checks the calculation.
+The publisher signs a separate edition for each table. The Polars adapter looks up the active edition in Unity Catalog and verifies its OPA evaluator before opening the rows. Reloading the tables picks up a new signed policy. Each existing frame retains the edition it opened. TN-Polars tracks the input columns in each expression and the columns that select or group rows. The analyst signs and encrypts the report. The publisher checks the returned editions and opens the report. This example also runs the query in plain Polars and compares the rows. TN verifies the signed report. The Python comparison checks the calculation.
 
 | Query | What to inspect in the signed result |
 | --- | --- |
@@ -73,7 +73,7 @@ Change B’s flag to `True` in `tables()` and run the example again. The total b
 
 ## Local execution
 
-Use Python 3.12 with Polars 1.39.3, the TN-Proto and TN-Polars builds for this example, and an OPA executable on your path or at `TN_POLARS_OPA`. The example creates temporary identities and compiles local policies. The tests also use pytest.
+Use Python 3.12 with Polars 1.39.3, TN-Proto, [TN-Polars](../../../../tn-polars/), [TN-Catalog](../../../../tn-catalog/README.md) and OPA on your path or at `TN_POLARS_OPA`. The publisher compiles the policies and registers each signed edition. The example starts an HTTP fixture by default. Set `TN_EXAMPLE_UNITY_URL` only for a disposable loopback Unity server. The tests also use pytest.
 
 ```sh
 python governed.py
@@ -81,3 +81,5 @@ python -m pytest -q test_guide.py
 ```
 
 TN-Polars tracks these operations on governed frames. Converting the inputs to ordinary Python rows before the query loses column tracking. TN signs each table as a unit. The report identifies the tables and columns that influenced the calculation without assigning a separate signature to each cell.
+
+Download the [interactive example](walkthrough.html) and open it in a browser to explore the saved results offline.

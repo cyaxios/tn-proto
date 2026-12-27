@@ -13,6 +13,12 @@ Run these files from this directory with the TN packages installed. Each run cre
 | Combine inputs from different writers | [python portfolio_join.py](portfolio_join.py) | The signed report references both source messages. |
 | Prepare a TN-Llama request offline | [python model_request.py](model_request.py) | The client prints the request digest without contacting a server. |
 
+## Signed objects and Python values
+
+A position arrives as a signed `tn.GovernedObject`. After verification and admission, `work.receive` returns a `tn.DataObject` containing the fields this workflow may open. Reading a numeric field through `left.value` yields a `tn.GovernedNumber`. It remembers the signed inputs while Python does the arithmetic. `work.release` signs the result as a `tn.GovernedObject` for the next reader.
+
+[Governed text and numbers](governed_types/README.md) follows the same balance into a formatted statement. This optional example uses the separate `tn-governed` package for `TNString` and `TNNumeric`. It shows which policies survive the conversion to text and when the result becomes an ordinary Python string.
+
 ## Adding governed numbers
 
 Each position in [portfolio_arithmetic.py](portfolio_arithmetic.py) has a numeric field named `value`. The analyst receives both positions in one workflow. The pension policy requires the reviewer to reconcile the total with the ledger. The application performs that comparison after TN verifies the reply.

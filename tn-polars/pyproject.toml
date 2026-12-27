@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tn-polars"
+version = "2026.12.27.dev1"
+description = "TN-governed Polars with in-process OPA Wasm policy evaluation"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["polars>=1.39,<2", "python-dotenv>=1.0", "wasmtime>=25,<49", "tn-proto==2026.12.20"]
+
+[project.optional-dependencies]
+delta = ["deltalake>=1,<2"]
+cards = ["c2pa-python>=0.20", "Pillow>=10"]
+test = ["pytest>=8,<10", "cryptography>=42", "deltalake>=1,<2", "c2pa-python>=0.20", "Pillow>=10"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["tn_polars"]
+
+[tool.hatch.build.targets.sdist]
+include = ["tn_polars", "tests", "README.md", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

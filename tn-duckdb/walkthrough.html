@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>DuckDB queries on signed data</title>
+<style>
+:root{--ink:#142f33;--muted:#436266;--teal:#075e61;--line:#c9d4cf;--paper:#faf9f4;--warm:#a34213;--sand:#fce8d5;--cool:#e3efea;--mono:Consolas,"Liberation Mono",monospace;--text:"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+body{width:min(1156px,92%);margin:auto;padding:24px 0;font:16px/1.45 var(--text);background:var(--paper);color:var(--ink)}
+header,.line,.tabs,.buttons,.field,.switches,.pair,.ledger{display:flex;align-items:center}
+header,.line,.switches{justify-content:space-between}
+header{border-bottom:1px solid var(--ink);padding-bottom:13px;gap:14px;font-size:15px}
+header b{letter-spacing:.06em}
+a{color:var(--teal);text-underline-offset:4px}
+h1,h2,p,pre,h3{margin:0}
+h1,h2{font-family:Georgia,serif;font-weight:400}
+h1{font-size:clamp(36px,4.2vw,53px);line-height:1.08;letter-spacing:-.04em;margin:22px 0 9px}
+h2{font-size:27px;line-height:1.14;letter-spacing:-.02em}
+h3,.lead{font-size:15px;font-weight:600;color:var(--muted)}
+p{color:var(--muted);margin:9px 0 13px}
+.intro{max-width:90ch;margin:0 0 14px}
+button,label,summary{cursor:pointer;user-select:none}
+button,label{font:600 15px/1.3 var(--text);color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:5px;padding:9px 13px}
+button:hover,label:hover{background:#ecf0ec}
+:focus-visible{outline:3px solid var(--warm);outline-offset:3px}
+.tabs{gap:4px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;border-bottom:3px solid transparent;color:var(--muted);border-radius:0;padding:12px 16px}
+.tabs button[aria-pressed=true]{background:var(--cool);color:var(--teal);border-color:var(--teal)}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:20px 4%;padding:21px 0 18px;align-items:start}
+section{min-width:0}
+.switches{gap:12px;flex-wrap:wrap;margin-top:12px}
+.field{align-items:start;flex-direction:column;gap:6px}
+.buttons{gap:5px}
+.buttons button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:white}
+label{display:flex;align-items:center;gap:6px}
+input{width:17px;height:17px;accent-color:var(--teal);margin:0}
+[hidden]{display:none!important}
+pre,code,th,td{font-family:var(--mono)}
+code{font-size:.94em}
+.sheet{border:1px solid var(--line);border-radius:6px;overflow:hidden;background:white}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{font-size:15px;font-weight:400;padding:7px 13px;line-height:1.35;text-align:left}
+th{font-size:14px;font-weight:bold;color:var(--muted);background:#e7eeeb}
+td{border-top:1px solid #dfe6e1}
+.num{text-align:right}
+.inputs td.key{background:var(--sand);color:var(--warm)}
+.inputs td.amount,.signed td{font-weight:600;color:var(--teal)}
+.inputs tr.off td.amount{background:#edeeea;color:#586766;text-decoration:line-through;font-weight:400}
+.inputs table{table-layout:auto}
+.ledger,.pair{gap:13px;align-items:flex-start}
+.ledger>div,.pair>div{flex:1;min-width:0}
+.ledger h3,.pair h3{margin:0 0 5px}
+.pair{margin-top:12px}
+.pair .sheet{min-height:111px}
+.pair .signed{border-color:#76a69d}
+.pair .signed th{background:#d5e9e2;color:var(--teal)}
+td.empty{text-align:center;font:600 15px var(--text);height:73px}
+.pair .one .sheet{min-height:96px}
+.one td{font:normal 29px/1.2 Georgia,serif;padding:10px 13px}
+.refusal{background:var(--sand);color:#81360f;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;border-color:#e7b292;font-size:14px;padding:9px}
+.refusal b{font:normal 22px/1.25 Georgia,serif}
+.note{margin:13px 0 0;background:var(--cool);border-left:3px solid var(--teal);padding:11px 15px;line-height:1.45;color:var(--ink)}
+.note.no{background:var(--sand);border-color:var(--warm)}
+#input-note,.caption,.hint{font-size:14px;margin:9px 0 0}
+.caption{color:var(--muted)}
+.hint{color:var(--ink)}
+pre{font:14px/1.43 var(--mono);padding:13px 15px;background:var(--ink);color:#f7faf5;border-radius:7px;margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
+pre code{font-size:inherit}
+pre b{color:#90dfd7}
+pre i{color:#ffd09e;font-style:normal}
+pre mark{color:#ffe0b0;background:#5a4027;padding:1px 0}
+.explain{font-size:15px;margin-bottom:0}
+#applied p{margin-bottom:0}
+details{border-top:1px solid var(--line);padding:10px 0}
+summary{font-weight:600;color:var(--teal)}
+dl{display:grid;grid-template-columns:max-content 1fr;column-gap:16px;row-gap:5px;margin:12px 0 5px;font-size:14px}
+dt{font-weight:600;color:var(--muted)}
+dd{margin:0;overflow-wrap:anywhere}
+dd code{font-size:14px}
+footer{border-top:1px solid var(--line);padding-top:11px;font-size:13px;color:var(--muted)}
+footer p{max-width:125ch;margin:0}
+@media (max-width:1120px){
+body{width:94%;font-size:15px}main{column-gap:3%}
+th,td{padding:7px 9px;font-size:14px}
+.ledger,.pair{gap:9px}
+pre{font-size:13.5px}
+}
+@media (max-width:920px){
+body{max-width:680px;padding:16px 0;width:92%}
+main{grid-template-columns:100%;gap:20px;padding:17px 0}
+h1{margin-top:17px}
+h2{font-size:25px}
+h3,.lead{font-size:14px}
+header{font-size:14px;padding-bottom:11px}
+.tabs button{padding:10px 12px}
+th,td{padding:6px 9px}
+.ledger,.pair{gap:12px}
+.pair .sheet{min-height:99px}
+.pair .one .sheet{min-height:91px}
+td.empty{height:65px}
+}
+@media (max-width:540px){
+body{width:93%;font-size:15px}
+h1{font-size:clamp(26px,7vw,35px);line-height:1.1;letter-spacing:-.037em;text-wrap:balance}
+h2{font-size:23px}
+header{font-size:13px}
+.tabs{gap:1px}
+button,label,.tabs button{font-size:14px;padding:10px 9px}
+.tabs button{flex:1}
+pre{font-size:13px;padding:11px 12px}
+.sql-line{display:inline-block;white-space:pre-wrap;max-width:100%;padding-left:5ch;text-indent:-4ch}
+#effect pre{font-size:12.6px}
+th,td{font-size:13px;padding:6px 8px}
+.note{padding:10px 12px}
+.ledger,.pair{gap:8px}
+.pair th,.pair td,.ledger th,.ledger td{font-size:13px;padding:7px 6px}
+.pair .one td{font-size:25px}
+.switches{gap:8px;margin-top:10px}
+.field{gap:4px}
+.pair .sheet{min-height:99px}
+.pair .one .sheet{min-height:84px}
+.pair td.empty{height:64px}
+.pair .refusal b{font-size:20px}
+dl{grid-template-columns:1fr;gap:1px}
+dt{margin-top:7px}
+}
+@media (max-width:380px){
+.tabs button,button,label{font-size:13px;padding:10px 7px}
+.ledger th,.ledger td,.pair td,.pair th{font-size:12px;padding:7px 4px}
+.ledger,.pair{gap:5px}
+h3,.lead{font-size:13px}
+}
+@media print{details{break-inside:avoid}body{width:100%;font-size:12px}pre{border:1px solid var(--line)}pre,pre b,pre i,pre mark{color:var(--ink);background:white}}
+</style>
+</head>
+<body>
+<header><b>TN / DuckDB</b><a href="https://duckdb.org/docs/current/quickstart" rel="noreferrer">DuckDB Quickstart</a></header>
+<h1>DuckDB on signed tables</h1>
+<p class="intro">In Polars, a birthdate filter changed whose weight counted. In DuckDB, a signed rule changes which totals reach the reader. Run the same SQL on plain and signed tables to see the difference.</p>
+<nav class="tabs" aria-label="Query">
+<button type="button" id="sales" aria-pressed="true">Revenue by product</button>
+<button type="button" id="accounts" aria-pressed="false">Eligible balances</button>
+</nav>
+<main>
+<section class="inputs" aria-labelledby="input-title">
+<h2 id="input-title"></h2>
+<p id="intro"></p>
+<div id="tables"></div>
+<p id="input-note"></p>
+</section>
+<section aria-labelledby="question">
+<h2 id="question"></h2>
+<div class="switches">
+<div class="field" role="group" aria-labelledby="aud">
+<div class="lead" id="aud">Report audience</div>
+<div class="buttons" id="audience">
+<button type="button" id="internal" aria-pressed="false">Internal</button>
+<button type="button" id="public" aria-pressed="true">Public</button>
+</div></div>
+<div class="field" id="threshold" role="group" aria-labelledby="min">
+<div class="lead" id="min">Public minimum</div>
+<div class="buttons">
+<button type="button" id="min2" aria-pressed="true">2 rows</button>
+<button type="button" id="min3" aria-pressed="false">3 rows</button>
+</div></div>
+<div class="field" id="flags" role="group" aria-labelledby="qualifies" hidden>
+<div class="lead" id="qualifies">Eligible accounts</div>
+<div class="buttons"><label><input id="A" type="checkbox" checked> A</label><label><input id="B" type="checkbox"> B</label></div>
+</div>
+</div>
+<div id="comparison" aria-live="polite" aria-atomic="true">
+<div class="pair"><div id="plain"></div><div id="signed"></div></div>
+<p class="note" id="verdict"></p>
+</div>
+</section>
+<section aria-labelledby="written">
+<h2 id="written">Your Python query</h2>
+<pre><code id="code"></code></pre>
+<p class="explain" id="call"></p>
+</section>
+<section id="applied" aria-labelledby="action">
+<h2 id="action"></h2>
+<div id="effect"></div>
+</section>
+</main>
+<details id="receipt">
+<summary id="summary"></summary>
+<div id="proof"></div>
+</details>
+<footer><p id="footer"></p></footer>
+<script id="cases" type="application/json">{"sales":{"name":"revenue","sql":"SELECT product, sum(quantity * price) AS revenue\nFROM sales\nGROUP BY product\nORDER BY revenue DESC","python":"def revenue(con):\n    return con.sql(\"\"\"\n        SELECT product, sum(quantity * price) AS revenue\n        FROM sales\n        GROUP BY product\n        ORDER BY revenue DESC\n    \"\"\")","inputs":[{"product":"Notebook","quantity":2,"price":"5.00"},{"product":"Pencil","quantity":3,"price":"1.50"},{"product":"Notebook","quantity":1,"price":"5.00"}],"counts":{"Pencil":1,"Notebook":2},"plain":[{"product":"Notebook","revenue":"15.00"},{"product":"Pencil","revenue":"4.50"}],"cases":{"2":{"internal":{"report":{"audience":"internal","credits":["Quickstart sales"],"decimals":2,"engine":"duckdb-1.5.4","executed_sql":"SELECT \"product\", sum(\"quantity\" * \"price\") AS \"revenue\" FROM \"sales\" GROUP BY \"product\" ORDER BY \"revenue\" DESC, \"product\"","measures":["sales.quantity","sales.price"],"minimum":null,"purpose":"quickstart","query":"SELECT \"product\", sum(\"quantity\" * \"price\") AS \"revenue\" FROM \"sales\" GROUP BY \"product\" ORDER BY \"revenue\" DESC","rounding":"half_even","row_selection":["sales.product"]},"rows":[{"product":"Notebook","revenue":"15.00"},{"product":"Pencil","revenue":"4.50"}],"id":"sha256:1136373a863188e59b0b18d54a6a06028fdad6571693c87161b128363a78edbb","editions":[{"table":"sales","edition":"sha256:f410cf43af1f44330c4ae2bde7cc8acc9a2279940ce46774b7b920c4ad20e6bb","policy":"sha256:38cfa369ed748f9834a7760dbf8f5437afeedc3e9949c3e29316efd3c2f9818a"}],"applied":"SELECT \"product\", sum(\"quantity\" * \"price\") AS \"revenue\" FROM \"sales\" GROUP BY \"product\" ORDER BY \"revenue\" DESC, \"product\""},"public":{"report":{"audience":"public","credits":["Quickstart sales"],"decimals":2,"engine":"duckdb-1.5.4","executed_sql":"SELECT \"product\", sum(\"quantity\" * \"price\") AS \"revenue\" FROM \"sales\" GROUP BY \"product\" HAVING count(\"quantity\" * \"price\") >= 2 ORDER BY \"revenue\" DESC, \"product\"","measures":["sales.quantity","sales.price"],"minimum":2,"purpose":"quickstart","query":"SELECT \"product\", sum(\"quantity\" * \"price\") AS \"revenue\" FROM \"sales\" GROUP BY \"product\" ORDER BY \"revenue\" DESC","rounding":"half_even","row_selection":["sales.product"]},"rows":[{"product":"Notebook","revenue":"15.00"}],"id":"sha256:14584ef5a30c27a695bad0d598e81ab7bc0fe8b8c8f719a70aa4d7b90a1557aa","editions":[{"table":"sales","edition":"sha256:f410cf43af1f44330c4ae2bde7cc8acc9a2279940ce46774b7b920c4ad20e6bb","policy":"sha256:38cfa369ed748f9834a7760dbf8f5437afeedc3e9949c3e29316efd3c2f9818a"}],"applied":"SELECT \"product\", sum(\"quantity\" * \"price\") AS \"revenue\" FROM \"sales\" GROUP BY \"product\" HAVING count(\"quantity\" * \"price\") >= 2 ORDER BY \"revenue\" DESC, \"product\"","condition":"HAVING count(\"quantity\" * \"price\") >= 2"},"edition":"v1"},"3":{"internal":{"report":{"audience":"internal","credits":["Revised sales"],"decimals":2,"engine":"duckdb-1.5.4","executed_sql":"SELECT \"product\", sum(\"quantity\" * \"price\") AS \"revenue\" FROM \"sales\" GROUP BY \"product\" ORDER BY \"revenue\" DESC, \"product\"","measures":["sales.quantity","sales.price"],"minimum":null,"purpose":"quickstart","query":"SELECT \"product\", sum(\"quantity\" * \"price\") AS \"revenue\" FROM \"sales\" GROUP BY \"product\" ORDER BY \"revenue\" DESC","rounding":"half_even","row_selection":["sales.product"]},"rows":[{"product":"Notebook","revenue":"15.00"},{"product":"Pencil","revenue":"4.50"}],"id":"sha256:ec195347337fe29d4aab2ca9fef49ca9e24dc3b22bb7771730594a3e51dd5d87","editions":[{"table":"sales","edition":"sha256:11989d4ec108d2d4e3d12b18e899ec376efe44cc6977cc2b0821e5a84c719252","policy":"sha256:6010c9f128b73be21e2203b01d38f4dbb40b12e9c1f8015ae1b71d6987d60195"}],"applied":"SELECT \"product\", sum(\"quantity\" * \"price\") AS \"revenue\" FROM \"sales\" GROUP BY \"product\" ORDER BY \"revenue\" DESC, \"product\""},"public":{"report":{"audience":"public","credits":["Revised sales"],"decimals":2,"engine":"duckdb-1.5.4","executed_sql":"SELECT \"product\", sum(\"quantity\" * \"price\") AS \"revenue\" FROM \"sales\" GROUP BY \"product\" HAVING count(\"quantity\" * \"price\") >= 3 ORDER BY \"revenue\" DESC, \"product\"","measures":["sales.quantity","sales.price"],"minimum":3,"purpose":"quickstart","query":"SELECT \"product\", sum(\"quantity\" * \"price\") AS \"revenue\" FROM \"sales\" GROUP BY \"product\" ORDER BY \"revenue\" DESC","rounding":"half_even","row_selection":["sales.product"]},"rows":[],"id":"sha256:a80c7392776e8d3d8e8bf492512c54f5a4a2d29948b1bcf4e5ab3aa4749f4c07","editions":[{"table":"sales","edition":"sha256:11989d4ec108d2d4e3d12b18e899ec376efe44cc6977cc2b0821e5a84c719252","policy":"sha256:6010c9f128b73be21e2203b01d38f4dbb40b12e9c1f8015ae1b71d6987d60195"}],"applied":"SELECT \"product\", sum(\"quantity\" * \"price\") AS \"revenue\" FROM \"sales\" GROUP BY \"product\" HAVING count(\"quantity\" * \"price\") >= 3 ORDER BY \"revenue\" DESC, \"product\"","condition":"HAVING count(\"quantity\" * \"price\") >= 3"},"edition":"v2"}}},"accounts":{"name":"eligible_total","sql":"SELECT coalesce(sum(balance), 0) AS total_cents\nFROM balances JOIN eligibility USING (account)\nWHERE eligible","python":"def eligible_total(con):\n    return con.sql(\"\"\"\n        SELECT coalesce(sum(balance), 0) AS total_cents\n        FROM balances JOIN eligibility USING (account)\n        WHERE eligible\n    \"\"\")","balances":[{"account":"A","balance":2400},{"account":"B","balance":1500}],"cases":{"00":{"flags":[{"account":"B","eligible":false},{"account":"A","eligible":false}],"plain":[{"total_cents":"0"}],"internal":{"report":{"audience":"internal","credits":["Account ledger","Eligibility register"],"decimals":0,"engine":"duckdb-1.5.4","executed_sql":"SELECT coalesce(sum(\"balance\"), 0) AS \"total_cents\" FROM \"balances\" JOIN \"eligibility\" USING (\"account\") WHERE \"eligible\"","measures":["balances.balance"],"minimum":null,"purpose":"quickstart","query":"SELECT coalesce(sum(\"balance\"), 0) AS \"total_cents\" FROM \"balances\" JOIN \"eligibility\" USING (\"account\") WHERE \"eligible\"","rounding":"half_even","row_selection":["balances.account","eligibility.account","eligibility.eligible"]},"rows":[{"total_cents":"0"}],"id":"sha256:12955d54900fb5f30916e823728a3ff5955e85ae5c5bed7b514485cac58ab770","editions":[{"table":"balances","edition":"sha256:74b12539d9bbd278bbe4bdc6719ae015fd2ef644c084a253c9b1fb1eeeccbb4c","policy":"sha256:e85297f6d3f414f8d77e9d0176810ac881d1e3bb401c87551b8516d4a0608428"},{"table":"eligibility","edition":"sha256:a306d37d8898f7e2d69c4dc31452fb7af25d201a27b056f9111e1722deb4ae57","policy":"sha256:7fa3209cafeee76783900f50a480f49e6564f41f7088d2b108b84ee8baf0d8ed"}]},"public":{"reason":"internal table cannot contribute to a public report"}},"01":{"flags":[{"account":"B","eligible":true},{"account":"A","eligible":false}],"plain":[{"total_cents":"1500"}],"internal":{"report":{"audience":"internal","credits":["Account ledger","Eligibility register"],"decimals":0,"engine":"duckdb-1.5.4","executed_sql":"SELECT coalesce(sum(\"balance\"), 0) AS \"total_cents\" FROM \"balances\" JOIN \"eligibility\" USING (\"account\") WHERE \"eligible\"","measures":["balances.balance"],"minimum":null,"purpose":"quickstart","query":"SELECT coalesce(sum(\"balance\"), 0) AS \"total_cents\" FROM \"balances\" JOIN \"eligibility\" USING (\"account\") WHERE \"eligible\"","rounding":"half_even","row_selection":["balances.account","eligibility.account","eligibility.eligible"]},"rows":[{"total_cents":"1500"}],"id":"sha256:9c2bc2d2a63de100759806e9c0fe62ad0ebb4e4ffde9d9df972f7bd696234616","editions":[{"table":"balances","edition":"sha256:74b12539d9bbd278bbe4bdc6719ae015fd2ef644c084a253c9b1fb1eeeccbb4c","policy":"sha256:e85297f6d3f414f8d77e9d0176810ac881d1e3bb401c87551b8516d4a0608428"},{"table":"eligibility","edition":"sha256:547ed37084e2406e622bb25d515a774a1f2f067c5041580622881e7e6f8f6b8c","policy":"sha256:0ab946b86e1e89d5ae2bd46ea2323c69e83d59ddcd6c6a279b870e7ff5bf7099"}]},"public":{"reason":"internal table cannot contribute to a public report"}},"10":{"flags":[{"account":"B","eligible":false},{"account":"A","eligible":true}],"plain":[{"total_cents":"2400"}],"internal":{"report":{"audience":"internal","credits":["Account ledger","Eligibility register"],"decimals":0,"engine":"duckdb-1.5.4","executed_sql":"SELECT coalesce(sum(\"balance\"), 0) AS \"total_cents\" FROM \"balances\" JOIN \"eligibility\" USING (\"account\") WHERE \"eligible\"","measures":["balances.balance"],"minimum":null,"purpose":"quickstart","query":"SELECT coalesce(sum(\"balance\"), 0) AS \"total_cents\" FROM \"balances\" JOIN \"eligibility\" USING (\"account\") WHERE \"eligible\"","rounding":"half_even","row_selection":["balances.account","eligibility.account","eligibility.eligible"]},"rows":[{"total_cents":"2400"}],"id":"sha256:dd0c7402cdcdf45dcb6117e7979a3a82986ef00028baeeb9ffa7d74af67d6bd6","editions":[{"table":"balances","edition":"sha256:74b12539d9bbd278bbe4bdc6719ae015fd2ef644c084a253c9b1fb1eeeccbb4c","policy":"sha256:e85297f6d3f414f8d77e9d0176810ac881d1e3bb401c87551b8516d4a0608428"},{"table":"eligibility","edition":"sha256:d779118396626b26b0b7656f3ad451e671cea31db39d9eda7e702ff4bc75c723","policy":"sha256:26fca67901bda5d95d89b30b26da29b4ccadf5b04bb1b883a82a7315894ad128"}]},"public":{"reason":"internal table cannot contribute to a public report"}},"11":{"flags":[{"account":"B","eligible":true},{"account":"A","eligible":true}],"plain":[{"total_cents":"3900"}],"internal":{"report":{"audience":"internal","credits":["Account ledger","Eligibility register"],"decimals":0,"engine":"duckdb-1.5.4","executed_sql":"SELECT coalesce(sum(\"balance\"), 0) AS \"total_cents\" FROM \"balances\" JOIN \"eligibility\" USING (\"account\") WHERE \"eligible\"","measures":["balances.balance"],"minimum":null,"purpose":"quickstart","query":"SELECT coalesce(sum(\"balance\"), 0) AS \"total_cents\" FROM \"balances\" JOIN \"eligibility\" USING (\"account\") WHERE \"eligible\"","rounding":"half_even","row_selection":["balances.account","eligibility.account","eligibility.eligible"]},"rows":[{"total_cents":"3900"}],"id":"sha256:254a554729fd831d2edcf8cb5ed0bdbae9ffab4656b7be29717ff018736d4e45","editions":[{"table":"balances","edition":"sha256:74b12539d9bbd278bbe4bdc6719ae015fd2ef644c084a253c9b1fb1eeeccbb4c","policy":"sha256:e85297f6d3f414f8d77e9d0176810ac881d1e3bb401c87551b8516d4a0608428"},{"table":"eligibility","edition":"sha256:b6bd2fb661a6f4d783050e73dbcf299f38a6b7fab07fdb32e31a7b6f473b4d30","policy":"sha256:0ddd7182801633ceab212d9186e8725f26bbd36547ea2cb8b8eb27dc3950dc59"}]},"public":{"reason":"internal table cannot contribute to a public report"}}}},"version":"1.5.4"}</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('cases').textContent);
+const el=id=>document.getElementById(id);
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const code=v=>'<code>'+esc(v)+'</code>';
+const text=(id,s)=>el(id).textContent=s;
+const html=(id,s)=>el(id).innerHTML=s;
+const setState=(id,active)=>el(id).setAttribute('aria-pressed',String(active));
+const state={mode:'sales',audience:{sales:'public',accounts:'internal'},min:2};
+const isSales=()=>state.mode==='sales';
+const mode=()=>state.audience[state.mode];
+function table(label,rows,columns,opts={}) {
+ const head=columns.map(col=>'<th scope="col" class="'+(opts.numbers?.includes(col)?'num':'')+'">'+esc(col)+'</th>').join('');
+ const body=rows.map(row=>{
+   const cells=columns.map(col=>{
+     const names=[opts.numbers?.includes(col)?'num':'',opts.keys?.includes(col)?'key':'',opts.amounts?.includes(col)?'amount':''].join(' ');
+     return '<td class="'+names+'">'+esc(row[col])+'</td>';
+   }).join('');
+   return '<tr class="'+(opts.off?.(row)?'off':'')+'">'+cells+'</tr>';
+ }).join('');
+ return '<div class="sheet '+(opts.signed?'signed':'')+'"><table aria-label="'+esc(label)+'"><thead><tr>'+head+'</tr></thead><tbody>'+(body||'<tr><td colspan="'+columns.length+'" class="empty">No rows</td></tr>')+'</tbody></table></div>';
+}
+function markup(src){
+ const parts=esc(src).split(/(\b(?:SELECT|FROM|GROUP BY|ORDER BY|DESC|JOIN|USING|WHERE|AS|HAVING|def|return)\b|"[a-z_]+"|\b(?:count|sum|coalesce)\b)/g);
+ return parts.map((s,i)=>i%2===0?s:s[0]==='"'?'<i>'+s+'</i>':'<b>'+s+'</b>').join('');
+}
+function programmer(example,audience){
+ const fn=example.name, tables=isSales()?'sales':'tables';
+ const py=example.python;
+ const run=fn+'(plain).fetchall()\ncon = demo.connect('+tables+', "'+audience+'")\n'+fn+'(con).fetchall()';
+ const rows=py.split('\n').map(s=>s.startsWith('        ')?'<span class="sql-line">'+markup(s)+'</span>':markup(s));
+ html('code',rows.join('\n')+'\n\n'+markup(run));
+ const names=isSales()?'the signed sales table':'both signed tables';
+ html('call','<code>plain</code> is a DuckDB connection. The example’s <code>demo.connect</code> gives TN '+names+' and the intended audience. TN checks the SQL against the calculation the publisher signed.');
+}
+function compare(plain,result,explanation){
+ const cols=isSales()?['product','revenue']:['total_cents'];
+ const opts={numbers:[cols.at(-1)]};
+ const heading=mode()==='public'?'Public':'Internal';
+ const signed=Boolean(result.id);
+ el('plain').className=el('signed').className=isSales()?'':'one';
+ html('plain','<h3>Plain DuckDB</h3>'+table('Plain DuckDB',plain,cols,opts));
+ html('signed','<h3>'+heading+' report</h3>'+(signed?table(heading+' signed report',result.rows,cols,{...opts,signed:true}):'<div class="sheet refusal"><b>Refused</b>Internal use only</div>'));
+ text('verdict',explanation);
+ el('verdict').classList.toggle('no',!signed);
+ evidence(result);
+}
+function evidence(output){
+ if(!output.id){
+   text('summary','Why the public request failed');
+   html('proof','<p>TN checked the audience against the signed rules before running the aggregate. The adapter returned <code>PolicyError</code> with the message “'+esc(output.reason)+'”. The plain total is shown separately for comparison.</p>');
+   return;
+ }
+ const r=output.report;
+ text('summary','Inspect the verified report and its sources');
+ const line=(k,v)=>'<dt>'+k+'</dt><dd>'+v+'</dd>';
+ let info=line('Audience',esc(r.audience))+line('Source credit',esc(r.credits.join(', ')))+line('Value columns',code(r.measures.join(', ')))+line(isSales()?'Grouping':'Matching and filtering',code(r.row_selection.join(', ')))+line('Result format',r.decimals+' decimal places'+(r.rounding?' with '+esc(r.rounding.replace("_","-"))+' rounding':''));
+ info+=line('Signed report',code(output.id));
+ for(const e of output.editions)info+=line(code(e.table)+' edition',code(e.edition))+line(code(e.table)+' policy',code(e.policy));
+ html('proof','<p>The publisher opened the encrypted reply and verified the analyst’s signature, the audience and the exact table editions. Each identifier below comes from that run.</p><dl>'+info+'</dl>');
+}
+function renderSales(){
+ const s=data.sales, choice=s.cases[state.min], result=choice[mode()];
+ text('input-title','From sales.csv to a table');
+ html('intro','We load the DuckDB Quickstart CSV into a table named <code>sales</code>. Each row is one sale. DuckDB adds up quantity times price for each product.');
+ html('tables',table('Sales',s.inputs,['product','quantity','price'],{numbers:['quantity','price'],amounts:['quantity','price'],keys:['product']}));
+ html('input-note','The publisher signed the same sales under two example policies. Each sets a minimum number of sales per product for public reports.');
+ text('question','Which totals reach the reader?');
+ let reason;
+ if(mode()==='internal')reason='Internal readers receive both totals. The '+state.min+'-row minimum applies only to public reports. Choose Public to see which products qualify.';
+ else if(state.min===2)reason='Two Notebook sales add up to 15.00. The three pencils sold together count as one row, so the public report omits Pencil and its 4.50.';
+ else reason='Neither product has three sales rows. TN signs an empty report. There are no qualifying groups, so there is no revenue row to display.';
+ compare(s.plain,result,reason);
+ programmer(s,mode());
+ text('action','SQL executed for the report');
+ const applied=result.applied.replace(/ (FROM|GROUP BY|HAVING|ORDER BY) /g,'\n$1 ');
+ const rendered=applied.split('\n').map(l=>l.startsWith('HAVING ')?'<mark>'+esc(l)+'</mark>':markup(l)).join('\n');
+ const effect=mode()==='public'?'TN adds <code>HAVING</code> to keep only products with at least '+state.min+' contributing sales rows. DuckDB applies that test before TN signs and encrypts the result.':'TN checks the query against the signed calculation. For an internal report, it keeps every group. Product name breaks ties in revenue.';
+ html('effect','<pre><code>'+rendered+'</code></pre><p class="explain">'+effect+'</p>');
+}
+function renderAccounts(){
+ const a=data.accounts, key=Number(el('A').checked)+''+Number(el('B').checked), choice=a.cases[key], result=choice[mode()];
+ const eligible=new Set(choice.flags.filter(r=>r.eligible).map(r=>r.account));
+ text('input-title','Two tables, two policies');
+ html('intro','The ledger lists balances in cents. A separate register says which accounts qualify. DuckDB matches the account codes even when the rows appear in a different order.');
+ const t1=table('Balances',a.balances,['account','balance'],{keys:['account'],amounts:['balance'],numbers:['balance'],off:r=>!eligible.has(r.account)});
+ const t2=table('Eligibility',choice.flags,['account','eligible'],{keys:['account','eligible']});
+ html('tables','<div class="ledger"><div><h3>balances</h3>'+t1+'</div><div><h3>eligibility</h3>'+t2+'</div></div>');
+ html('input-note','Change either flag to select a different signed eligibility table. The balances stay fixed.');
+ text('question','Which balances count?');
+ const explanation=mode()==='public'?'Both tables restrict reports to internal readers. TN refuses the public request before calculating a total. No signed report is issued.':{
+   '00':'Neither account qualifies. The SQL uses coalesce to return one row with a zero balance. Both signed policies still apply.',
+   '01':'Only B qualifies. Its 1,500 cents enter the total. The eligibility table controls which balance DuckDB includes.',
+   '10':'A qualifies, so the total is 2,400 cents. B’s flag excludes 1,500 cents. The eligibility table still helps determine the result.',
+   '11':'Both accounts qualify. DuckDB adds 2,400 and 1,500 cents. The signed total depends on the ledger and the register.'
+ }[key];
+ compare(choice.plain,result,explanation);
+ programmer(a,mode());
+ if(result.id){
+   text('action','What the signed total records');
+   const r=result.report;
+   const fields=code(r.measures[0])+'\n'+r.row_selection.map(code).join('\n');
+   html('effect','<pre>'+fields+'</pre><p class="explain">The balance supplies the amount. Both account columns determine the match, and the flag selects the rows. TN links the total to both signed editions, even when the sum is zero.</p>');
+ }else{
+   text('action','Why the audience matters');
+   html('effect','<pre><code>PolicyError\n'+esc(result.reason)+'</code></pre><p class="explain">In the revenue example, a public report could contain zero rows. Here neither policy permits a public report at all. Select Internal to inspect the signed total.</p>');
+ }
+}
+function render(){
+ const sales=isSales();
+ setState('sales',sales);setState('accounts',!sales);
+ setState('internal',mode()==='internal');setState('public',mode()==='public');
+ setState('min2',state.min===2);setState('min3',state.min===3);
+ el('threshold').hidden=!sales;el('flags').hidden=sales;
+ if(sales)renderSales();else renderAccounts();
+}
+for(const tab of ['sales','accounts'])el(tab).onclick=()=>{state.mode=tab;render()};
+for(const choice of ['public','internal'])el(choice).onclick=()=>{state.audience[state.mode]=choice;render()};
+for(const n of [2,3])el('min'+n).onclick=()=>{state.min=n;render()};
+for(const flag of ['A','B'])el(flag).onchange=render;
+text('footer','This offline page switches between saved runs of DuckDB '+data.version+' and TN-DuckDB. Each signed result was opened and checked against the ordinary query and the selected policy. The sales example follows the DuckDB Quickstart. The policies were created for this demonstration.');
+render();
+</script>
+</body>
+</html>
