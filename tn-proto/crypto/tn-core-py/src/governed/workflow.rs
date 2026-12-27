@@ -46,6 +46,7 @@ pub(super) fn release(
     object_type: Option<&str>,
 ) -> PyResult<PyObject> {
     guard(|| {
+        super::calculation::check_release(py)?;
         release_requested(
             Output::parse(data)?,
             py,
@@ -71,7 +72,6 @@ pub(super) fn release_requested(
     decide: Option<&Bound<'_, PyAny>>,
     object_type: Option<&str>,
 ) -> PyResult<PyObject> {
-    super::calculation::check_release(py)?;
     let Some(to) = to else {
         if r#use.is_some() || object_type.is_some() {
             return Err(PyTypeError::new_err(
@@ -108,7 +108,7 @@ pub(super) fn release_requested(
 }
 
 /// Run decisions without holding data locks. For signing, lock an edited object
-/// for writing or retain read locks on the inputs to a numeric result.
+/// for writing or retain read locks on the inputs to an expression result.
 pub(super) fn release_data(
     output: Output<'_>,
     py: Python<'_>,
@@ -193,7 +193,7 @@ impl ReleaseDecision<'_> {
             if allow {
                 match output {
                     Output::Object(data) => *accepted = Some(data.current(revision)?),
-                    Output::Numbers(inputs, _) => *held = inputs.lock()?,
+                    Output::Expression(inputs, _) => *held = inputs.lock()?,
                 }
             }
             Ok(allow)

@@ -69,7 +69,7 @@ fn json_fields(dict: &Bound<'_, PyDict>, depth: usize) -> PyResult<Value> {
     Ok(Value::Object(fields))
 }
 
-fn check_depth(depth: usize) -> PyResult<()> {
+pub(super) fn check_depth(depth: usize) -> PyResult<()> {
     if depth > 64 {
         return Err(PyValueError::new_err(
             "governed JSON nesting exceeds 64 levels",

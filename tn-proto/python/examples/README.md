@@ -8,6 +8,7 @@ Run these files from this directory with the TN packages installed. Each run cre
 | --- | --- | --- |
 | Return a total under a configured policy | [python portfolio_reply.py](portfolio_reply.py) | Each peer takes a turn as analyst and returns 3900 cents. |
 | Add numeric fields and publish the total | [python portfolio_arithmetic.py](portfolio_arithmetic.py) | Both signed sources and policies follow the sum. |
+| Compare and format open balances | [python balance_range.py](balance_range.py) | The range carries the closed account’s policy because its status was tested. |
 | Sum eligible accounts | [python eligible_balances.py](eligible_balances.py) | Both tested accounts govern the total of 2400 cents. |
 | Filter, group and join signed tables | [Polars queries](polars_guide/README.md) | The same queries run on plain Polars and signed tables. |
 | Combine inputs from different writers | [python portfolio_join.py](portfolio_join.py) | The signed report references both source messages. |
@@ -33,9 +34,40 @@ reply = work.release({"total_cents": total})
 
 The field name in the dictionary becomes the name in the signed reply. Use `work.release(total)` for a field named `value`. The workflow supplies the output type, purpose and destination. TN signs the result once and leaves the account fields with the inputs.
 
-Use brackets for other numeric fields, for example `position["quantity"] * position["price_cents"]`. Arithmetic and `sum()` retain the contributing objects. Inspect `total.policies`, `total.sources` and `total.dataset_bindings` before publication. For comparisons, pass a function to the workflow as shown below. Conversion of governed numbers to plain numbers raises `TypeError`. If an input changes, recalculate. Inputs must share a session and primary group.
+Use brackets for other numeric fields, for example `position["quantity"] * position["price_cents"]`. Arithmetic and `sum()` retain the contributing objects. Inspect `total.policies`, `total.sources` and `total.dataset_bindings` before publication. For comparisons, pass a function to the workflow as shown below. Outside a tracked calculation, conversion of governed numbers to plain numbers raises `TypeError`. If an input changes, recalculate. Inputs must share a session and primary group.
 
-`get()` returns ordinary Python data. Use it when the application needs plaintext. Arithmetic on those plain values cannot track inputs. Use [explicit derivation](portfolio_join.py) to name additional signed inputs when assembling an output yourself.
+`get()` returns ordinary Python data. Use it when the application needs plaintext. Reading plaintext before the calculation loses its source links. Use [explicit derivation](portfolio_join.py) to name additional signed inputs when assembling an output yourself.
+
+## Comparing balances and formatting the result
+
+An open savings account holds $24.00. An open checking account holds $15.00. A closed reserve account holds $50.00. The [range report](balance_range.py) uses cents so the difference stays exact.
+
+```python
+def balance_range(accounts):
+    cents = [row.balance for row in accounts if row.status.strip().casefold() == "open"]
+    if len(cents) < 2:
+        raise ValueError("A range requires at least two open accounts")
+    dollars, remainder = divmod(max(cents) - min(cents), 100)
+    return {"range": f"${dollars}.{remainder:02d}"}
+
+
+reply = work.release(balance_range, accounts)
+```
+
+The reviewer receives `{"range": "$9.00"}`. Reopening the reserve account would change the answer to $35.00. Its status helped determine the range, so the report carries all three account policies. The reviewer verifies the source IDs and policies alongside the answer.
+
+## Python operations and policy tracking
+
+| Python code | How TN keeps the inputs |
+| --- | --- |
+| `total += amount.value`, `divmod(total, 100)`, `flags.value & mask.value`, `round(rate.value, 2)` | The numeric results carry the source records. Augmented assignment rebinds the local variable. |
+| `name.label.strip().upper() + suffix.text`, `name.label[:limit.value]` | A `tn.GovernedString` keeps the policies on the text and any signed arguments. |
+| `min`, `max`, `sorted`, `any`, `all`, comparisons and f-strings | Run the function through `work.release` so TN records reads even when Python discards intermediate values. |
+| `labels = row.labels`, then `labels.append("review")` | During a calculation, list and dictionary fields are local copies. Return the edited copy to include it in the report. |
+
+A calculation can return nested dictionaries, lists and tuples. TN signs one result with the combined policies and source links. Tuples become JSON arrays. Use a dictionary for named output fields. A single value uses the field `value`.
+
+Keep reads and decisions inside the synchronous function. Python strings, booleans and containers taken out of the function have no independent policy tracking. For libraries that require exact Python numbers, call `row.get("amount")` inside the function. Outside a calculation, publish expressions made from governed fields. The SDK checks input revisions and destination restrictions before signing. Expanded results use a 64 MiB allocation budget and a nesting limit of 64 levels.
 
 ## Filtering accounts
 

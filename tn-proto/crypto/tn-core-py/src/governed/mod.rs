@@ -5,7 +5,9 @@ mod codec;
 mod contexts;
 mod data;
 mod dataset;
+mod expressions;
 mod inputs;
+mod strings;
 mod lineage;
 mod numbers;
 mod objects;
@@ -81,6 +83,7 @@ pub fn populate(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<lineage::PyLineageVerifier>()?;
     m.add_class::<lineage::PyVerifiedLineage>()?;
     m.add_class::<numbers::PyNumber>()?;
+    m.add_class::<strings::PyText>()?;
     data::populate(m)?;
     providers::populate(m)?;
     for (name, exception) in [

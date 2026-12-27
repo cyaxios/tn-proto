@@ -592,3 +592,21 @@ def test_filtered_zero_preserves_each_edition(workflow):
     assert opened.hidden_groups == [] and not result.carried
     assert opened.dataset_bindings == [entry[3].binding for entry in entries]
     assert [source.object_id for source in opened.governance.sources] == [entry[1].id for entry in entries]
+
+
+def test_text_and_nested_results_keep_both_editions_of_the_same_symbol(workflow):
+    session, dag, catalog, entries = workflow
+    first, second = [receive(session, obj, selection) for _, obj, _, selection in entries]
+    label = first.symbol.lower() + " / " + second.symbol.lower()
+    expected = [entry[3].binding for entry in entries]
+    assert label.dataset_bindings == expected
+    publication = session.release(
+        {"row": [label, first.last_price - second.last_price]},
+        object_type="market.result", use=approved_use(), to="deepvest",
+        decide=lambda ctx: [s.object_id for s in ctx.sources] == [first.snapshot.id, second.snapshot.id],
+    )
+    result = receive(session, publication, use=downstream_use(), decide=lambda ctx: catalog.accepts(ctx, dag))
+    assert result.get() == {"row": ["test / test", 0]}
+    assert result.dataset_bindings == expected
+    assert [p.revision_id for p in result.policies] == [entry[0].id for entry in entries]
+    assert not result.hidden_groups and not publication.carried

@@ -103,14 +103,14 @@ impl PyData {
     }
 
     fn __getitem__<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyAny>> {
-        super::numbers::PyNumber::read(py, self, name, false)
+        super::expressions::read(py, self, name, false)
     }
 
     fn __getattr__<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyAny>> {
         if name.starts_with('_') {
             return Err(pyo3::exceptions::PyAttributeError::new_err(name.to_owned()));
         }
-        super::numbers::PyNumber::read(py, self, name, true)
+        super::expressions::read(py, self, name, true)
     }
 
     fn inspect(&self, py: Python<'_>) -> PyResult<PyDataState> {
@@ -491,6 +491,7 @@ impl PyData {
         object_type: Option<&str>,
     ) -> PyResult<PyObject> {
         guard(|| {
+            super::calculation::check_release(py)?;
             release_requested(
                 super::inputs::Output::Object(self),
                 py,

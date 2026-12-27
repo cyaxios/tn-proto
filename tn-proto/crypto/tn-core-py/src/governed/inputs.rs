@@ -1,11 +1,9 @@
-//! Keep a reference to each operand and the revision that supplied its number.
+//! Keep a reference to each operand and the revision that supplied its value.
 //! The release decision sees the same object and policy versions as the calculation.
 use super::data::{session, PyData, SessionState};
-use super::numbers::PyNumber;
 use super::{to_py, GovernedError};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyFloat, PyInt};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLockReadGuard};
@@ -71,7 +69,7 @@ impl Inputs {
     pub fn same_session(&self, other: &SessionState) -> PyResult<()> {
         if !Arc::ptr_eq(&self.first.data.session, other) {
             return Err(PyTypeError::new_err(
-                "use governed numbers from the same session",
+                "use governed values from the same session",
             ));
         }
         Ok(())
@@ -81,7 +79,7 @@ impl Inputs {
         self.same_session(&other.first.data.session)?;
         if self.first.data.default_group != other.first.data.default_group {
             return Err(PyTypeError::new_err(
-                "use the same primary group for numeric inputs",
+                "use the same primary group for expression inputs",
             ));
         }
         self.pair = Some(Arc::new([self.clone(), other.clone()]));
@@ -118,7 +116,7 @@ impl Inputs {
         let inputs = self.lock()?;
         let (data, rest) = inputs
             .split_first()
-            .ok_or_else(|| PyValueError::new_err("missing numeric input"))?;
+            .ok_or_else(|| PyValueError::new_err("missing signed input"))?;
         let additional = rest
             .iter()
             .map(|item| item.inclusion().map_err(to_py))
@@ -136,7 +134,7 @@ impl Inputs {
 /// Release either a working object or a calculation with signed dependencies.
 pub(super) enum Output<'a> {
     Object(&'a PyData),
-    Numbers(Inputs, Map<String, Value>),
+    Expression(Inputs, Map<String, Value>),
 }
 
 impl<'a> Output<'a> {
@@ -147,56 +145,18 @@ impl<'a> Output<'a> {
         Self::calculated(value, None)
     }
 
-    /// A filter with no matches yields Python's plain zero. Only signed reads
-    /// made during this invocation can supply provenance for a plain result.
-    pub fn calculated(value: &Bound<'_, PyAny>, mut inputs: Option<Inputs>) -> PyResult<Self> {
-        let observed = inputs.is_some();
-        let mut fields = Map::new();
-        let mut add = |key: String, item: &Bound<'_, PyAny>| -> PyResult<()> {
-            let scalar = if let Ok(number) = item.downcast::<PyNumber>() {
-                let number = number.get();
-                match &mut inputs {
-                    Some(all) => all.extend(&number.inputs)?,
-                    None => inputs = Some(number.inputs.clone()),
-                }
-                number.value.clone()
-            } else if observed
-                && (item.is_exact_instance_of::<PyInt>()
-                    || item.is_exact_instance_of::<PyFloat>()
-                    || item.is_exact_instance_of::<PyBool>())
-            {
-                super::codec::to_json(item, 0)?
-            } else {
-                return Err(PyTypeError::new_err(
-                    "a result requires a governed number or signed calculation inputs",
-                ));
-            };
-            fields.insert(key, scalar);
-            Ok(())
-        };
-        if let Ok(dict) = value.downcast::<PyDict>() {
-            for (key, item) in dict.iter() {
-                add(key.extract()?, &item)?;
-            }
-        } else {
-            add("value".to_owned(), value)?;
-        }
-        if fields.is_empty() {
-            return Err(PyTypeError::new_err("expected at least one result field"));
-        }
-        Ok(Self::Numbers(
-            inputs.ok_or_else(|| PyTypeError::new_err("missing signed inputs"))?,
-            fields,
-        ))
+    pub fn calculated(value: &Bound<'_, PyAny>, inputs: Option<Inputs>) -> PyResult<Self> {
+        let (inputs, fields) = super::expressions::ResultFields::collect(value, inputs)?;
+        Ok(Self::Expression(inputs, fields))
     }
 
     pub fn prepare(&self, publisher: &SessionState, kind: Option<&str>) -> PyResult<DataObject> {
         match self {
             Self::Object(data) => data.read(),
-            Self::Numbers(inputs, fields) => {
+            Self::Expression(inputs, fields) => {
                 inputs.same_session(publisher)?;
                 let kind = kind.ok_or_else(|| {
-                    PyTypeError::new_err("numeric release requires an output object_type")
+                    PyTypeError::new_err("expression release requires an output object_type")
                 })?;
                 inputs.derive(Some(kind), fields)
             }

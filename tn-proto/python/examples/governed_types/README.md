@@ -17,9 +17,12 @@ reply = work.release({"total_cents": total})
 | --- | --- |
 | `tn.GovernedObject` | A signed publication, such as `reply`. Its protected groups are encrypted. Send it as `bytes(reply)`. |
 | `tn.DataObject` | The working record returned by `receive`. Its `snapshot` identifies the signed version. |
+| `tn.GovernedString` | Text tied to signed records. Operations such as `heading.label.strip().upper()` preserve the heading policy. |
 | `tn.GovernedNumber` | An arithmetic expression tied to the input records and their revisions. `total.sources` and `total.policies` identify what contributed. |
 
 Addition creates a working result. The workflow checks the proposed output and signs it at release. If an input changes between addition and release, TN requires recalculation. Reading `left.get("value")` returns a plain Python number. Arithmetic on that number outside a tracked calculation loses the connection to the record.
+
+The [balance range example](../balance_range.py) formats a dollar amount using the SDK alone. It runs the calculation inside `work.release` so the text in the signed result retains the policies on the tested accounts.
 
 ## Governed fields in a statement
 

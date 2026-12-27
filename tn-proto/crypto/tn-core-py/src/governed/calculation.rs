@@ -97,11 +97,12 @@ pub(super) fn observe(py: Python<'_>, inputs: &Inputs) -> PyResult<()> {
 }
 
 /// Field presence can itself be the condition in hasattr, getattr, or an identity test.
-pub(super) fn observe_field(py: Python<'_>, inputs: &Inputs) -> PyResult<()> {
+pub(super) fn observe_field(py: Python<'_>, inputs: &Inputs) -> PyResult<bool> {
     if let Some(scope) = active(py)? {
         scope.get().record(inputs)?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 /// Explicit plaintext reads still supply their signed object to an active calculation.
