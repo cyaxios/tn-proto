@@ -19,3 +19,10 @@ testpaths = ["tests"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["tn_duckdb"]
+
+[project.urls]
+Homepage = "https://github.com/cyaxios/tn-proto"
+Documentation = "https://github.com/cyaxios/tn-proto/tree/main/tn-duckdb"
+Source = "https://github.com/cyaxios/tn-proto"
+Issues = "https://github.com/cyaxios/tn-proto/issues"
+Releases = "https://github.com/cyaxios/tn-proto/releases"

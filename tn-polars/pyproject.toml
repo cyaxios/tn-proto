@@ -23,3 +23,10 @@ include = ["tn_polars", "tests", "README.md", "pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[project.urls]
+Homepage = "https://github.com/cyaxios/tn-proto"
+Documentation = "https://github.com/cyaxios/tn-proto/tree/main/tn-polars"
+Source = "https://github.com/cyaxios/tn-proto"
+Issues = "https://github.com/cyaxios/tn-proto/issues"
+Releases = "https://github.com/cyaxios/tn-proto/releases"

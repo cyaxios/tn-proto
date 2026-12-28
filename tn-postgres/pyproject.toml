@@ -24,3 +24,10 @@ testpaths = ["tests"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["tn_postgres"]
+
+[project.urls]
+Homepage = "https://github.com/cyaxios/tn-proto"
+Documentation = "https://github.com/cyaxios/tn-proto/tree/main/tn-postgres"
+Source = "https://github.com/cyaxios/tn-proto"
+Issues = "https://github.com/cyaxios/tn-proto/issues"
+Releases = "https://github.com/cyaxios/tn-proto/releases"

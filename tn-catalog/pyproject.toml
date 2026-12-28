@@ -6,8 +6,16 @@ build-backend = "hatchling.build"
 name = "tn-catalog"
 version = "2026.12.31"
 description = "Unity Catalog lookup for signed TN dataset editions"
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = ["tn-proto==2026.12.31"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["tn_catalog"]
+
+[project.urls]
+Homepage = "https://github.com/cyaxios/tn-proto"
+Documentation = "https://github.com/cyaxios/tn-proto/tree/main/tn-catalog"
+Source = "https://github.com/cyaxios/tn-proto"
+Issues = "https://github.com/cyaxios/tn-proto/issues"
+Releases = "https://github.com/cyaxios/tn-proto/releases"

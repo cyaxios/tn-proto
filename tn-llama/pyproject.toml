@@ -4,7 +4,9 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tn-llama-client"
+description = "OpenAI-compatible Python client for signed TN-Llama requests and reports"
 version = "2026.12.31"
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = ["tn-proto==2026.12.31"]
 
@@ -13,3 +15,10 @@ openai = ["openai>=2.46,<3", "httpx>=0.28,<1"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["python/tn_llama_client"]
+
+[project.urls]
+Homepage = "https://github.com/cyaxios/tn-proto"
+Documentation = "https://github.com/cyaxios/tn-proto/tree/main/tn-llama"
+Source = "https://github.com/cyaxios/tn-proto"
+Issues = "https://github.com/cyaxios/tn-proto/issues"
+Releases = "https://github.com/cyaxios/tn-proto/releases"

@@ -1,0 +1,112 @@
+name: Python distributions
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_HTTP_MULTIPLEXING: 'false'
+  CARGO_NET_RETRY: '8'
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+  CARGO_BUILD_JOBS: '3'
+  PYTHONUTF8: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.metadata.outputs.tag }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - id: metadata
+        run: python3 scripts/wheel_release.py release
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            platform: linux-arm64
+          - runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            platform: windows-x64
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos-x86_64
+    name: Wheels on ${{ matrix.platform }}
+    timeout-minutes: 55
+    runs-on: ${{ matrix.runner }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          path: source
+          ref: ${{ needs.version.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Prepare distribution metadata
+        run: |
+          python -m pip install --upgrade pip "hatchling>=1.27,<2" "twine>=6,<7"
+          python scripts/wheel_release.py prepare
+      - name: Build the native wheel from the locked Rust workspace
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
+        with:
+          working-directory: source/tn-proto/python
+          target: ${{ matrix.target }}
+          manylinux: ${{ runner.os == 'Linux' && '2_28' || 'auto' }}
+          maturin-version: v1.13.1
+          rust-toolchain: stable
+          args: --release --locked --out ../../../wheelhouse
+      - name: Build the matching adapters and check wheel contents
+        run: python scripts/wheel_release.py adapters validate
+      - name: Install the local distributions
+        shell: bash
+        run: |
+          python -m pip install wheelhouse/*.whl "openai>=2.46,<3" "httpx>=0.28,<1" "pytest>=8,<9" "joserfc==1.8.0"
+          python -m pip check
+          python scripts/wheel_release.py smoke
+      - name: Install the test policy compiler
+        run: python scripts/test_compiler.py
+      - name: Test the installed protocol and signed reply paths
+        shell: bash
+        run: |
+          python -m pytest -q -rs --tb=short -p no:cacheprovider \
+            source/tn-proto/python/tests source/tn-llama/tests
+      - name: Build and install the Rust source distribution
+        if: matrix.platform == 'linux-x86_64'
+        shell: bash
+        run: |
+          python -m pip install "maturin==1.13.1"
+          (cd source/tn-proto/python && maturin sdist -o ../../../wheelhouse)
+          python scripts/wheel_release.py verify_sdist
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: wheels-${{ matrix.platform }}
+          path: wheelhouse/
+          if-no-files-found: error
+          retention-days: 14
