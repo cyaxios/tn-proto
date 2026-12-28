@@ -1,10 +1,10 @@
-"""Mutable governed receipts with a SQLite inbox, business effect, and outbox.
+"""Apply a credit under a signed TN contract and local OPA rules for SQLite."""
 
-Run: python python/examples/governed_outbox.py
-The broker dispatcher sends committed outbox bytes and marks them sent afterward.
-"""
-
+import json
+import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -19,14 +19,52 @@ POLICY = """## finance.sale
 ### instruction
 Apply one credit per sale ID and return a receipt.
 ### use_for
-Internal settlement.
+Internal settlement. Look up sale_id in the local SQLite effects table.
+Store sale_id and amount as plaintext in the sale_id and credited columns.
 ### do_not_use_for
 Duplicate credits or personal disclosure.
 ### consequences
-Reconcile the settlement.
+Reconcile the stored credit with the sale before committing.
 ### on_violation_or_error
 Refuse the conflicting operation.
 """
+
+RULES = Path(__file__).resolve().with_suffix(".rego")
+
+
+def evaluate(request: dict) -> dict:
+    binary = os.getenv("TN_OPA") or os.getenv("TN_POLARS_OPA") or shutil.which("opa")
+    if not binary:
+        raise tn.UseDenied("SQLite requires OPA. Set TN_OPA to the local executable.")
+    command = [
+        binary, "eval", "--strict-builtin-errors", "--fail", "--format=values", "--stdin-input",
+        "--data", RULES.name, "data.tn.settlement.decision",
+    ]
+    try:
+        result = subprocess.run(
+            command, cwd=RULES.parent, input=json.dumps(request).encode(),
+            capture_output=True, check=True, timeout=5,
+        )
+        values = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError, RecursionError) as exc:
+        raise tn.UseDenied("OPA could not evaluate the SQLite operation") from exc
+    if not isinstance(values, list) or len(values) != 1 or not isinstance(values[0], dict):
+        raise tn.UseDenied("Expected one SQLite decision from OPA")
+    return values[0]
+
+
+def require_sqlite(policy: tn.Governance, operation: str, columns: dict, actions: list[str]) -> None:
+    decision = evaluate({
+        "policy": policy.policy_ref,
+        "application": SETTLE.application,
+        "purpose": SETTLE.purpose,
+        "destination": "sqlite:local-settlement/effects",
+        "operation": operation,
+        "columns": columns,
+    })
+    if (decision.get("allow") is not True or set(decision) != {"allow", "actions"}
+            or decision["actions"] != actions):
+        raise tn.UseDenied(f"SQLite {operation} lacks an actionable grant")
 
 
 class CreditService:
@@ -62,13 +100,19 @@ class CreditService:
         self.db.close()
 
     def admit(self, context: AdmissionContext) -> bool:
-        return (
+        origin = {"destination": "origin", "purpose": "create"}
+        if not (
             context.writer == self.accepted_writer
             and context.object_type == "finance.sale"
-            and context.purpose == "settle"
+            and context.use_context == SETTLE
+            and context.groups == ["default"]
             and len(context.policies) == 1
             and context.governance.matches_contract(self.policy)
-        )
+            and context.governance.fields == {**self.policy.fields, "release_context": origin}
+        ):
+            return False
+        require_sqlite(context.governance, "lookup", {"sale_id": "sale_id"}, [])
+        return True
 
     def admit_release(self, context: ReleaseContext) -> bool:
         return (
@@ -98,6 +142,10 @@ class CreditService:
                 self.db.commit()
                 return bytes(prior[1])
 
+            require_sqlite(
+                data.governance, "insert", {"sale_id": "sale_id", "amount": "credited"},
+                ["reconcile_credit"],
+            )
             data.data.clear()
             data.data.update({"sale_id": sale_id, "credited": amount})
             reply = data.release(
@@ -109,17 +157,26 @@ class CreditService:
             wire = bytes(reply)
             self.db.execute("INSERT INTO inbox VALUES (?, ?)", (sealed.id, bytes(sealed)))
             self.db.execute(
-                "INSERT INTO effects VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO effects (sale_id, source_id, credited, result_id, result_wire) "
+                "VALUES (?, ?, ?, ?, ?)",
                 (sale_id, sealed.id, amount, reply.id, wire),
             )
             self.db.execute("INSERT INTO outbox(result_id, wire) VALUES (?, ?)", (reply.id, wire))
             if before_commit is not None:
                 before_commit()
+            self._reconcile(sealed.id, sale_id, amount)
             self.db.commit()
             return wire
         except BaseException:
             self.db.rollback()
             raise
+
+    def _reconcile(self, source_id: str, sale_id: str, amount: int) -> None:
+        stored = self.db.execute(
+            "SELECT sale_id, credited FROM effects WHERE source_id = ?", (source_id,)
+        ).fetchone()
+        if stored != (sale_id, amount):
+            raise tn.UseDenied("Stored credit differs from the sale")
 
 
 def main() -> None:

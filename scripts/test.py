@@ -29,7 +29,7 @@ def python_tests():
 def main():
     environment()
     for name in list(os.environ):
-        if name.startswith("TN_"):
+        if name.startswith("TN_") and name not in {"TN_OPA", "TN_POLARS_OPA"}:
             del os.environ[name]
     os.environ["TN_STATE_DIR"] = str(OUT / "test-state")
     rust_tests()

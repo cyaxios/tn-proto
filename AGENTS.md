@@ -34,7 +34,9 @@ Start at each HTTP request or response, prompt, database query, file, queue, cac
 
 `data` and `groups` are live views. Copying a field into an ordinary Python variable gives that variable no independent policy tracking. Converting it to JSON or bytes preserves only the value.
 
-For each plaintext use that crosses a boundary, cite the policy authorizing those fields for that purpose and destination. Verify required actions and their timing. Withhold the output if evidence is missing. In `governed_outbox.py`, review the sale ID lookup and stored credit separately from the signed outbox message.
+For each plaintext use that crosses a boundary, cite the policy authorizing those fields for that purpose and destination. Verify required actions and their timing. Withhold the output if evidence is missing. For OPA integrations, check that the rule applies to the verified policy reference, purpose, destination, operation and fields. Require a valid decision before passing plaintext to the integration. Reject unknown actions and verify required effects before commit.
+
+In `governed_outbox.py`, trace the sale ID lookup and stored credit to the separate grants in `governed_outbox.rego`. Test a signed policy that the receiver expects but the rules do not cover. Confirm that SQLite receives no sale ID. Also test a lookup-only grant and a reconciliation failure.
 
 ## Review command
 

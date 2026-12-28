@@ -113,11 +113,20 @@ In [`handle`](portfolio_reply.py), `work.receive` verifies the message and appli
 
 Receive all inputs to `derive` in the same session. Local edits keep the last signed source. Release the edits first if the report must reference that version.
 
-## Database effects and signed messages
+## SQLite settlement with Open Policy Agent
 
-Run `python -m tn.review governed_outbox.py` from this directory. The [settlement service](governed_outbox.py) reads a sale ID and amount from a verified sale. SQLite uses the ID to look up a prior credit and stores both fields in the effects table. The checker flags both calls because the database receives ordinary Python values. Review whether internal settlement covers that lookup and storage.
+A retry should return the original receipt. The [settlement service](governed_outbox.py) needs the sale ID for that lookup. A new credit also requires storing the ID and amount as plaintext. The signed TN policy spells out both uses.
 
-The outbox stores the signed receipt as bytes. Copying the sale ID into a broker header would expose it separately. Check that use against the policy even when the receipt travels with it.
+Run `python governed_outbox.py` with OPA 1.x on `PATH` or set `TN_OPA` to its executable. The service runs [local Rego rules](governed_outbox.rego) with `opa eval`. The rules receive the authenticated policy reference, application, purpose, destination, operation and column mapping. The request to OPA omits the actual sale ID and amount.
+
+| When | Required decision | Effect |
+| --- | --- | --- |
+| TN admits the sale | Lookup by `sale_id` | SQLite can check for a prior credit. A retry of the same signed sale returns the stored receipt. |
+| A new credit is due | Insert `sale_id` and map `amount` to `credited`, with `reconcile_credit` | The service reads the stored credit back and compares both fields before commit. A mismatch rolls back the entire transaction. |
+
+The Rego rule names the reviewed TN policy reference. Changing the contract requires reviewing the grants against the new terms. OPA evaluates the Rego rules, so editing the Markdown alone cannot grant access. Missing OPA, an undefined decision or an unsupported action stops the operation. The service configuration determines which database file represents the local settlement ledger.
+
+Run `python -m tn.review governed_outbox.py`. The two findings identify the plaintext lookup and insert. Check each against its Rego grant and the code that carries out the required action. The signed receipt has a separate destination and release decision.
 
 ## Model transport
 
