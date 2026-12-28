@@ -1,0 +1,85 @@
+name: Offline Unix packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      wheels:
+        description: Successful Python distributions run ID
+        required: true
+        type: string
+      servers:
+        description: Successful TN-Llama CPU servers run ID
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            platform: linux-x86_64
+          - runner: macos-15
+            platform: macos-arm64
+          - runner: macos-15-intel
+            platform: macos-x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - id: metadata
+        run: python scripts/wheel_release.py release
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          path: source
+          ref: ${{ steps.metadata.outputs.tag }}
+          persist-credentials: false
+      - name: Verify build identities
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WHEEL_RUN: ${{ inputs.wheels }}
+          SERVER_RUN: ${{ inputs.servers }}
+        run: python scripts/release_inputs.py check
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: server-${{ matrix.platform }}
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.servers }}
+          path: build/bin
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: wheels-${{ matrix.platform }}
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.wheels }}
+          path: build/wheels
+      - name: Prepare OpenSSL for Intel Macs
+        if: matrix.platform == 'macos-x86_64'
+        run: brew list --versions openssl@3 || brew install openssl@3
+      - name: Verify offline installation from a fresh extraction
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          python -m pip install --upgrade pip
+          python scripts/test_unix_package.py
+          python scripts/package_unix.py --source source --out build --dest dist --platform "$PLATFORM"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: offline-${{ matrix.platform }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14

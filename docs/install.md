@@ -1,0 +1,75 @@
+# Installing TN
+
+The Python SDK lets an application create, receive and release TN messages. It includes the native Rust implementation. A platform archive adds the CPU model server, examples, compiled policies, Python dependencies and a copy of the tagged source.
+
+## Python packages
+
+Create a virtual environment with CPython 3.12. On Windows run `py -3.12 -m venv .venv` and then `.\.venv\Scripts\Activate.ps1`. On Linux or macOS run `python3.12 -m venv .venv` and then `. .venv/bin/activate`.
+
+```sh
+python -m pip install --upgrade pip
+python -m pip install "tn-proto==2026.12.31"
+python -m pip check
+python -c "import tn; print(tn.__version__)"
+```
+
+The last command prints `2026.12.31`. Run the [balance check](../tn-proto/python/README.md) to create and reopen a signed message. The package name is `tn-proto`. Python imports it as `tn`.
+
+Use the package for the operation your application performs. Each adapter declares the matching protocol version.
+
+| Operation | Package for `python -m pip install` | Import |
+| --- | --- | --- |
+| Sign, verify, calculate, release or settle a SQLite request | `tn-proto==2026.12.31` | `tn` |
+| Locate a signed dataset edition | `tn-catalog==2026.12.31` | `tn_catalog` |
+| Query signed tables | `tn-duckdb==2026.12.31` | `tn_duckdb` |
+| Store sealed publications via PostgreSQL or Supabase | `tn-postgres==2026.12.31` | `tn_postgres` |
+| Run governed Polars calculations | `tn-polars==2026.12.31` | `tn_polars` |
+| Call a TN-Llama server | `"tn-llama-client[openai]==2026.12.31"` | `tn_llama_client` |
+
+Install `"tn-polars[cards,delta]==2026.12.31"` for release cards and Delta Lake. The model client connects to an existing server. To host one, use a platform archive and supply the model, keys and [runtime configuration](../tn-llama/README.md#cpu-server).
+
+## Offline installations
+
+Download the archive for the machine that will run TN and the matching `.sha256` file from [TN 2026.12.31](https://github.com/cyaxios/tn-proto/releases/tag/v2026.12.31). Each installer creates a new `.venv` with CPython 3.12, checks file hashes, installs local wheels and runs a signed exchange. Choose a fresh folder so that an existing environment remains intact.
+
+| System | Archive | Installer |
+| --- | --- | --- |
+| Windows x64 | `TN-2026.12.31-windows-x64.zip` | `install.ps1` |
+| Linux x86-64 | `TN-2026.12.31-linux-x86_64.tar.gz` | `install.sh` |
+| macOS Apple silicon | `TN-2026.12.31-macos-arm64.tar.gz` | `install.sh` |
+| macOS Intel | `TN-2026.12.31-macos-x86_64.tar.gz` | `install.sh` |
+
+### Windows
+
+Use PowerShell with 64-bit Python 3.12 on PATH. Compare the printed digest with the downloaded checksum before extraction.
+
+```powershell
+$name = "TN-2026.12.31-windows-x64"
+Get-FileHash "$name.zip" -Algorithm SHA256
+Get-Content "$name.zip.sha256"
+Expand-Archive "$name.zip" -DestinationPath .
+Set-Location $name
+./install.ps1
+./.venv/Scripts/python.exe tn-proto/python/examples/portfolio_arithmetic.py
+```
+
+### Linux and macOS
+
+Use the name from the table for your CPU. Python 3.12 must include `venv` and pip. These commands use Linux x86-64. On macOS replace the value of `name` and use `shasum -a 256 -c "$name.tar.gz.sha256"` for the checksum.
+
+```sh
+name=TN-2026.12.31-linux-x86_64
+sha256sum -c "$name.tar.gz.sha256"
+tar -xzf "$name.tar.gz"
+cd "$name"
+./install.sh
+./.venv/bin/python tn-proto/python/examples/portfolio_arithmetic.py
+```
+
+Both peers print `3900 cents reconciled`. The exercise uses temporary local identities. See [keys and peer identities](keys.md) to reuse keys across processes.
+
+## Platform checks
+
+The native wheels target 64-bit Windows, Linux with glibc on x86-64 and Arm64, and macOS on Intel and Apple silicon. The prebuilt macOS packages target macOS 13 or newer. On Intel Macs the offline archive supplies the compiled cryptography dependency. A pip source build may require Xcode command line tools, Rust and OpenSSL.
+
+If pip starts a Rust build when you expect a binary, run `python -m pip debug --verbose` and compare the interpreter, architecture and platform tags with the release files. To require a prebuilt protocol wheel, add `--only-binary tn-proto` to the install command.

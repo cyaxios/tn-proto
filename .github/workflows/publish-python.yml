@@ -1,0 +1,87 @@
+name: Publish Python packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      wheels:
+        description: Successful Python distributions run ID
+        required: true
+        type: string
+      target:
+        description: Verify or publish the checked distributions
+        required: true
+        type: choice
+        default: check
+        options:
+          - check
+          - protocol
+          - adapters
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: tn-pypi
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Require a successful build from this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WHEEL_RUN: ${{ inputs.wheels }}
+        run: python scripts/release_inputs.py check
+      - id: metadata
+        run: python scripts/wheel_release.py release
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          path: source
+          ref: ${{ steps.metadata.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          pattern: wheels-*
+          path: artifacts
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.wheels }}
+      - name: Check platform coverage and package metadata
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          python scripts/release_inputs.py collect
+          python -m pip install "twine==7.0.0"
+          python -m twine check --strict upload/*
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: verified-distributions
+          path: upload/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.ref == 'refs/heads/main' && inputs.target != 'check'
+    needs: verify
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: verified-distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          packages-dir: dist/
+          attestations: false

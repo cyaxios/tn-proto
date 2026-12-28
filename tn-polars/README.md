@@ -20,7 +20,7 @@ For signed frames, use `release_tn` to preserve every contributing contract. A s
 
 ## Local tests
 
-Run `./install.ps1` in the Windows release folder to install the [Polars guide](../tn-proto/python/examples/polars_guide/README.md) dependencies. The bundled OPA module reads the current policy data for each edition. For custom Rego and the source tests, set `TN_OPA` to the OPA compiler or put `opa` on your path. TN-Polars supplies column sources, selection inputs and aggregate counts to TN's shared Rust runtime. The runtime evaluates the compiled rules locally. Loading an approved compiled policy requires only the matching TN wheels and their dependencies.
+Use the [platform installer](../docs/install.md) to install the [Polars guide](../tn-proto/python/examples/polars_guide/README.md) dependencies. The bundled OPA module reads the current policy data for each edition. For custom Rego and the source tests, set `TN_OPA` to the OPA compiler or put `opa` on your path. TN-Polars supplies column sources, selection inputs and aggregate counts to TN's shared Rust runtime. The runtime evaluates the compiled rules locally. Loading an approved compiled policy requires only the matching TN wheels and their dependencies.
 
 For development, run these commands in the source checkout under `tn-polars` with the matching TN-Proto wheel installed.
 

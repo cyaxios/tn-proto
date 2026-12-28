@@ -52,6 +52,18 @@ def compare_manifests(original, updated):
         raise ValueError("Wheel manifests must preserve the tagged build and dependencies")
 
 
+def source_commit():
+    def ref(name):
+        return subprocess.check_output(
+            ["git", "-C", SOURCE, "rev-parse", name], text=True,
+        ).strip()
+
+    commit = ref("HEAD")
+    if commit != ref(TAG + "^{commit}"):
+        raise ValueError("Unexpected release source commit")
+    return commit
+
+
 def prepare():
     if (SOURCE / "VERSION").read_text().strip() != VERSION:
         raise ValueError("Release tag and package versions differ")
@@ -60,13 +72,17 @@ def prepare():
         config = directory / "pyproject.toml"
         updated = (ROOT / path / "pyproject.toml").read_text(encoding="utf8")
         compare_manifests(config.read_text(encoding="utf8"), updated)
-        config.write_text(updated, encoding="utf8")
+        if config.parent == SOURCE / "tn-proto/python":
+            field = 'license = "Apache-2.0"'
+            updated = updated.replace(field, field + '\nlicense-files = ["LICENSE"]')
+        config.write_text(updated, encoding="utf8", newline="\n")
         url = f"{REPO}/blob/main/{path}/"
         readme = (ROOT / path / "README.md").read_text(encoding="utf8")
         readme = re.sub(r"\]\((?!#)([^) ]+)\)", lambda m: "](" + urljoin(url, m[1]) + ")", readme)
-        (directory / "README.md").write_text(readme, encoding="utf8")
+        (directory / "README.md").write_text(readme, encoding="utf8", newline="\n")
     shutil.copyfile(SOURCE / "tn-proto/LICENSE", SOURCE / "tn-proto/python/LICENSE")
     DIST.mkdir(exist_ok=True)
+    (DIST / "COMMIT").write_text(source_commit() + "\n")
 
 
 def adapters():
@@ -131,6 +147,10 @@ def smoke():
 def verify_sdist():
     package, = DIST.glob("tn_proto-*.tar.gz")
     with tarfile.open(package) as archive:
+        license_path = f"tn_proto-{VERSION}/LICENSE"
+        with archive.extractfile(license_path) as license_file:
+            if license_file.read() != (SOURCE / "tn-proto/LICENSE").read_bytes():
+                raise ValueError("The source distribution lacks the tagged license")
         for name in archive.getnames():
             if any(part in Path(name).parts for part in (".git", "target", ".tn", "__pycache__")):
                 raise ValueError(f"Unwanted source path {name}")

@@ -5,10 +5,10 @@ TN-Proto carries data and its conditions of use in a signed, encrypted message. 
 ## Install
 
 ```sh
-python -m pip install tn-proto
+python -m pip install "tn-proto==2026.12.31"
 ```
 
-Use CPython 3.12 or later. The `tn` module loads the Rust implementation included in the platform wheel.
+Use CPython 3.12 for the examples. The `tn` module loads the Rust implementation included in the platform wheel.
 
 ## Read a signed balance
 
@@ -36,7 +36,8 @@ with tn.Session(rules) as session:
 
     def accept(context):
         return (
-            context.writer == writer
+            context.use_context == tn.UseContext("ledger", "reconciliation", "read")
+            and context.writer == writer
             and context.object_type == "account.balance"
             and len(context.policies) == 1
             and context.policies[0].matches_contract(expected)
@@ -53,7 +54,7 @@ with tn.Session(rules) as session:
     print("Balance reconciled")
 ```
 
-TN verifies the publication and calls `accept` before opening the requested group. The ledger comparison implements the policy's required action. Changing the expected ledger amount to `2401` withholds confirmation even when the message is authentic.
+TN verifies the publication and calls `accept` to check the use, writer, type and contract before opening the requested group. The ledger comparison implements the policy's required action. Changing the expected ledger amount to `2401` withholds confirmation even when the message is authentic.
 
 ## Calculate and reply
 

@@ -65,7 +65,7 @@ This adapter accepts the aggregate specified by the signed `Metric`. It supports
 
 ## Local execution
 
-After running `./install.ps1` in the Windows release folder, run `./.venv/Scripts/python.exe tn-duckdb/examples/quickstart.py`.
+Activate the [release environment](../docs/install.md) and run `python tn-duckdb/examples/quickstart.py` from its root directory.
 
 For development in a source checkout with the matching TN-Proto wheel installed, run these commands from `tn-duckdb`.
 

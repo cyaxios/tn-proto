@@ -1,5 +1,7 @@
 # TN Python SDK
 
+Start with [installation](docs/install.md), [signed messages](docs/protocol.md) and [peer keys](docs/keys.md). Use the [runnable balance check](tn-proto/python/README.md) to verify the installation.
+
 > Keep policies and signed sources with a value for as long as another component needs to apply them.
 
 - [Development and review rules](AGENTS.md) cover ordinary Python calculations, signed publication, adapter outputs and plaintext integrations.
