@@ -6,6 +6,7 @@ manifest signed into the card carries those facts as an assertion. Verifying
 the card therefore verifies a signed statement of what was released.
 """
 
+from importlib.metadata import version
 import json
 
 from PIL import Image, ImageDraw
@@ -50,10 +51,17 @@ def sign_release_card(manifest, card_png, signed_png, *, cert_pem, key_pem,
     """Embed and sign a C2PA manifest carrying the release assertion."""
     from c2pa import Builder, C2paSignerInfo, Signer
 
+    creation = {
+        "action": "c2pa.created",
+        "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/algorithmicMedia",
+    }
     claim = {
-        "claim_generator_info": [{"name": "tn-polars", "version": "0.1"}],
+        "claim_generator_info": [{"name": "tn-polars", "version": version("tn-polars")}],
         "title": "GovernedPolars release card",
-        "assertions": [release_assertion(manifest)],
+        "assertions": [
+            {"label": "c2pa.actions.v2", "data": {"actions": [creation]}},
+            release_assertion(manifest),
+        ],
     }
     info = C2paSignerInfo(alg=alg.encode(), sign_cert=cert_pem, private_key=key_pem,
                           ta_url=None)
@@ -64,15 +72,22 @@ def sign_release_card(manifest, card_png, signed_png, *, cert_pem, key_pem,
     return signed_png
 
 
-def read_release_card(signed_png):
-    """Return the release assertion data recovered from a signed card."""
-    from c2pa import Reader
+def read_release_card(signed_png, *, trust_anchors=None):
+    """Read a trusted card using configured C2PA roots or independent PEM anchors."""
+    from c2pa import Context, Reader
 
+    settings = {"verify": {"verify_after_reading": True, "verify_trust": True}}
+    if trust_anchors is not None:
+        settings["trust"] = {"trust_anchors": trust_anchors}
     with open(signed_png, "rb") as stream:
-        reader = Reader("image/png", stream)
-        store = json.loads(reader.json())
+        context = Context.from_dict(settings)
+        store = json.loads(Reader("image/png", stream, context=context).json())
+    validation = store.get("validation_results", {}).get("activeManifest", {})
+    if store.get("validation_state") != "Trusted" or not validation or validation.get("failure"):
+        raise ValueError("Expected a valid release card from a trusted signer")
     manifest = store["manifests"][store["active_manifest"]]
-    for assertion in manifest.get("assertions", []):
-        if assertion.get("label") == ASSERTION_LABEL:
-            return assertion["data"]
-    raise ValueError("signed card carries no tn-polars release assertion")
+    claims = [item["data"] for item in manifest.get("assertions", [])
+              if item.get("label") == ASSERTION_LABEL]
+    if len(claims) != 1:
+        raise ValueError("Expected one signed TN release assertion")
+    return claims[0]

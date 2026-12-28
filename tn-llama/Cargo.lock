@@ -852,7 +852,7 @@ checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
 
 [[package]]
 name = "tn-btn"
-version = "0.0.1"
+version = "2026.12.31"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -868,7 +868,7 @@ dependencies = [
 
 [[package]]
 name = "tn-core"
-version = "2026.12.20"
+version = "2026.12.31"
 dependencies = [
  "base64",
  "bs58",
@@ -894,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "tn-policy"
-version = "2026.12.20"
+version = "2026.12.31"
 dependencies = [
  "serde",
  "serde_json",
@@ -905,7 +905,7 @@ dependencies = [
 
 [[package]]
 name = "tn-runtime"
-version = "2026.12.20"
+version = "2026.12.31"
 dependencies = [
  "base64",
  "hex",
@@ -925,7 +925,7 @@ dependencies = [
 
 [[package]]
 name = "tn-test-tools"
-version = "0.1.0"
+version = "2026.12.31"
 dependencies = [
  "hex",
  "serde_json",

@@ -15,4 +15,4 @@ Use the adapter for the actual operation. Use `tn_duckdb.connect` for signed SQL
 
 ## Examples
 
-In `tn-proto/python/examples/` or the distribution's `example/` directory, start with `eligible_balances.py` for a signed total and `governed_outbox.py` with `governed_outbox.rego` for SQLite decisions and reconciliation. The example includes the compiled Wasm. Set `TN_OPA` only when compiling rules without `opa` on `PATH`.
+In `tn-proto/python/examples/`, start with `eligible_balances.py` for a signed total and `governed_outbox.py` with `governed_outbox.rego` for SQLite decisions and reconciliation. The example includes the compiled Wasm. Set `TN_OPA` only when compiling rules without `opa` on `PATH`.

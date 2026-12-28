@@ -11,7 +11,7 @@ exclude = ["tn/**/__pycache__/**", "tn/**/*.pyc"]
 
 [project]
 name = "tn-proto"
-version = "2026.12.20"
+version = "2026.12.31"
 description = "TN governed data objects and application sessions"
 requires-python = ">=3.12"
 dependencies = ["cryptography>=43", "typing-extensions>=4.8", "PyYAML>=6"]

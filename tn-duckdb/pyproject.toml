@@ -4,11 +4,11 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tn-duckdb"
-version = "2026.12.27.dev2"
+version = "2026.12.31"
 description = "Signed aggregate reports for DuckDB"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["duckdb==1.5.4", "tn-proto==2026.12.20", "tn-catalog==2026.12.27.dev1"]
+dependencies = ["duckdb==1.5.4", "tn-proto==2026.12.31", "tn-catalog==2026.12.31"]
 
 [project.optional-dependencies]
 test = ["pytest>=8,<10"]

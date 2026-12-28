@@ -5,17 +5,26 @@ import csv
 from email.parser import BytesParser
 import hashlib
 import io
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import zipfile
 
+from check import PACKAGES, check_server
+
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / "VERSION").read_text().strip()
 TAG = "v" + VERSION
 NAME = f"TN-{VERSION}-windows-x64"
-PACKAGES = {"tn-proto", "tn-llama-client"}
+POLICIES = {
+    "tn-polars": ("tn-polars", "tn_polars/tn_polars"),
+    "tn-catalog": ("tn-catalog", "tn_catalog/access"),
+    "tn-duckdb": ("tn-duckdb", "tn_duckdb/aggregate"),
+    "tn-llama-client": ("tn-llama/python", "tn_llama_client/render"),
+    "tn-postgres": ("tn-postgres", "tn_postgres/store"),
+}
 
 
 def git(*args):
@@ -50,36 +59,52 @@ def verify_wheel(path):
                 (".state", ".mykey", ".mykit", ".private", ".pem", ".key", ".pyc")
             ):
                 raise ValueError(f"Unexpected packaged file {name}")
-        return metadata["Name"]
+        package = metadata["Name"]
+        if package in POLICIES:
+            project, stem = POLICIES[package]
+            for name in (stem + ".rego", stem + ".wasm"):
+                if z.read(name) != (ROOT / project / name).read_bytes():
+                    raise ValueError(f"Policy mismatch in {name}")
+        return package
+
+
+def verify_dependencies(directory):
+    locked = {}
+    for line in (ROOT / "requirements-win-x64.txt").read_text().splitlines():
+        pin, expected = line.split(" --hash=sha256:")
+        locked[pin] = expected
+    for path in directory.glob("*.whl"):
+        name, version, *_ = path.name.split("-")
+        pin = name.lower().replace("_", "-") + "==" + version
+        if locked.pop(pin, None) != digest(path):
+            raise ValueError(f"Unexpected or damaged dependency {path.name}")
+    if locked:
+        raise ValueError(f"Missing offline wheels for {', '.join(locked)}")
 
 
 def validate(build):
     wheels = list((build / "wheels").glob("*.whl"))
-    if len(wheels) != len(PACKAGES) or {verify_wheel(p) for p in wheels} != PACKAGES:
-        raise ValueError("Expected matching TN-Proto and TN-Llama client wheels.")
-    count = len((ROOT / "requirements-win-x64.txt").read_text().splitlines())
-    if len(list((build / "deps").glob("*.whl"))) != count:
-        raise ValueError("The offline dependency set is incomplete.")
+    if len(wheels) != len(PACKAGES) or {verify_wheel(p) for p in wheels} != set(PACKAGES):
+        raise ValueError(f"Expected matching wheels for {', '.join(PACKAGES)}")
+    verify_dependencies(build / "deps")
     server = build / "standalone/bin/llama-server.exe"
-    output = subprocess.check_output([server, "--version"], stderr=subprocess.STDOUT)
-    if VERSION.encode() not in output:
-        raise ValueError("TN-Llama version mismatch.")
+    check_server(server, VERSION)
+    policy = ROOT / "tn-llama/crates/tn-runtime/src/report_policy.wasm"
+    if policy.read_bytes() not in server.read_bytes():
+        raise ValueError("TN-Llama lacks the release report policy.")
 
 
-def stage_examples(dest):
-    examples = Path("tn-proto/python/examples")
-    dest.mkdir()
-    for name in git("ls-files", "--", (examples / "persistent_keys").as_posix()).splitlines():
-        shutil.copyfile(ROOT / name, dest / Path(name).name)
-    for name in ("README.md", "_portfolio.py", "portfolio_reply.py", "portfolio_join.py",
-                 "model_request.py", "portfolio_arithmetic.py", "eligible_balances.py",
-                 "balance_range.py", "model_chat.py", "governed_outbox.py", "governed_outbox.rego",
-                 "governed_outbox.wasm"):
-        shutil.copyfile(ROOT / examples / name, dest / name)
-    for name in git("ls-files", "--", (examples / "polars_guide").as_posix()).splitlines():
-        target = dest / Path(name).relative_to(examples)
+def stage_guides(dest):
+    guides = ("tn-proto/python/examples", "tn-*/README.md", "tn-duckdb/examples",
+              "tn-postgres/examples", "tn-proto/LICENSE", "vendor/llama.cpp.LICENSE")
+    for name in git("ls-files", "--", *guides).splitlines():
+        target = dest / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, target)
+    for name in ("tn-proto/python/examples/governed_outbox.wasm",
+                 "tn-duckdb/examples/quickstart.py", "tn-postgres/examples/quickstart.py"):
+        if not (dest / name).is_file():
+            raise ValueError(f"Missing example {name}")
 
 
 def stage(build, dest):
@@ -90,10 +115,9 @@ def stage(build, dest):
         for wheel in (build / part).glob("*.whl"):
             shutil.copyfile(wheel, dest / part / wheel.name)
     for name in ("VERSION", "requirements-win-x64.txt", "scripts/install.ps1", "scripts/check.py",
-                 "README.md", "AGENTS.md", "llms.txt", "INTEGRATIONS.md",
-                 "tn-proto/LICENSE", "vendor/llama.cpp.LICENSE"):
+                 "README.md", "AGENTS.md", "llms.txt", "INTEGRATIONS.md"):
         shutil.copyfile(ROOT / name, dest / Path(name).name)
-    stage_examples(dest / "example")
+    stage_guides(dest)
     (dest / "bin").mkdir()
     shutil.copyfile(build / "standalone/bin/llama-server.exe", dest / "bin/tn-llama.exe")
 
@@ -109,10 +133,13 @@ def package(build):
         raise SystemExit("A clean checkout of the release tag is required.")
     dest = ROOT / "dist" / NAME
     stage(build, dest)
-    refs = git("for-each-ref", "--points-at=HEAD", "--format=%(refname)", "refs/heads/main").splitlines()
-    git("bundle", "create", str(dest / "tn.bundle"), "HEAD", *refs, "refs/tags/" + TAG)
-    git("bundle", "verify", str(dest / "tn.bundle"))
-    (dest / "COMMIT").write_bytes((git("rev-parse", "HEAD") + "\n").encode())
+    commit = git("rev-parse", "HEAD")
+    source = dest / "tn-src.zip"
+    git("archive", "--format=zip", "--prefix=tn-src/", "--output", str(source), commit)
+    with zipfile.ZipFile(source) as archive:
+        if archive.testzip() or archive.comment.decode() != commit:
+            raise ValueError("Source archive verification failed.")
+    (dest / "COMMIT").write_bytes((commit + "\n").encode())
     checksums(dest)
     archive = dest.parent / (NAME + ".zip")
     with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
@@ -127,4 +154,5 @@ def package(build):
 
 
 if __name__ == "__main__":
-    package(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "build")
+    build = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("TN_BUILD_DIR", ROOT / "build")
+    package(Path(build).resolve())

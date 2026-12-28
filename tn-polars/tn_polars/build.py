@@ -1,117 +1,26 @@
+from hashlib import sha256
+from io import BytesIO
 import json
 import os
+import tarfile
 from pathlib import Path
 
 from tn.opa_build import compile_opa, compiler_path
 
 
-REGO = '''package tn.polars
-
-default decision := {"allow": false, "reason": "no matching release rule"}
-
-rank := {"public": 0, "internal": 1, "confidential": 2}
-
-clearance := data.tn_polars.policy.audiences[input.audience]
-
-deny contains "policy reference does not match compiled policy" if {
-    input.policy_ref != data.tn_polars.policy.policy_ref
-}
-
-deny contains "operation is not enabled by this policy artifact" if {
-    not input.operation in data.tn_polars.policy.operations
-}
-
-deny contains "release audience is not enabled by this policy" if {
-    input.operation == "release"
-    not data.tn_polars.policy.audiences[input.audience]
-}
-
-deny contains reason if {
-    input.operation == "release"
-    some column in input.columns
-    rank[column.classification] > rank[clearance]
-    reason := concat("", [input.audience, " release has non-", clearance, " output"])
-}
-
-deny contains reason if {
-    input.operation == "release"
-    some source in input.row_selection_sources
-    rank[data.tn_polars.policy.fields[source]] > rank[clearance]
-    reason := concat("", [input.audience, " release uses a non-", clearance,
-                          " row-selection source"])
-}
-
-deny contains reason if {
-    input.operation == "release"
-    some source in input.row_selection_sources
-    not data.tn_polars.policy.fields[source]
-    reason := concat("", ["row-selection source ", source,
-                          " is not classified by this policy"])
-}
-
-deny contains "aggregate support is unknown or missing" if {
-    input.operation == "release"
-    data.tn_polars.policy.release[input.audience]
-    not input.aggregate_support.known == true
-}
-
-deny contains "aggregate release is disabled" if {
-    input.operation == "release"
-    rule := data.tn_polars.policy.release[input.audience]
-    input.aggregate_support.aggregated == true
-    rule.allow_aggregates == false
-}
-
-deny contains "aggregate support facts are incomplete" if {
-    input.operation == "release"
-    data.tn_polars.policy.release[input.audience]
-    not is_boolean(input.aggregate_support.aggregated)
-}
-
-deny contains "aggregate support facts are incomplete" if {
-    input.operation == "release"
-    data.tn_polars.policy.release[input.audience]
-    input.aggregate_support.aggregated == true
-    not is_array(input.aggregate_support.group_sizes)
-}
-
-deny contains "aggregate support facts are incomplete" if {
-    input.operation == "release"
-    data.tn_polars.policy.release[input.audience]
-    input.aggregate_support.aggregated == true
-    not is_number(input.aggregate_support.output_rows)
-}
-
-deny contains "aggregate support facts are missing for released groups" if {
-    input.operation == "release"
-    data.tn_polars.policy.release[input.audience]
-    input.aggregate_support.aggregated == true
-    input.aggregate_support.output_rows > 0
-    count(input.aggregate_support.group_sizes) == 0
-}
-
-deny contains "aggregate group has too few distinct contributing source rows" if {
-    input.operation == "release"
-    rule := data.tn_polars.policy.release[input.audience]
-    input.aggregate_support.aggregated == true
-    some size in input.aggregate_support.group_sizes
-    size < rule.min_group_size
-}
-
-decision := {"allow": true, "reason": "release satisfies compiled TN policy"} if {
-    count(deny) == 0
-}
-
-decision := {"allow": false, "reason": concat("; ", deny)} if {
-    count(deny) > 0
-}
-'''
+_RULE = Path(__file__).with_name("tn_polars.rego")
+_RULE_SHA256 = "cdae062549b7c233207601c3e6fe14834b724c318a626caa4a728fd3477f63d7"
+_WASM_SHA256 = "c60d72f2a6303b5ab54a403b6f077b80f68a0be9e0262839cd5c4fca5e3e2709"
+REGO = _RULE.read_text(encoding="utf8")
+if sha256(REGO.encode()).hexdigest() != _RULE_SHA256:
+    raise ValueError("Bundled Polars rules do not match the release")
+ENTRYPOINT = "tn/polars/decision"
 
 DEFAULT_AUDIENCES = {"public": "public", "internal": "confidential"}
 
 
 def build_opa_wasm(policy, output_dir, audiences=None, *, operations=None):
-    """Compile the fixed tn-polars Rego evaluator and policy data to OPA/Wasm.
+    """Pair the Polars evaluator with the current policy data.
 
     ``audiences`` maps an audience name to its clearance level (public,
     internal, or confidential). The default preserves the original
@@ -142,10 +51,31 @@ def build_opa_wasm(policy, output_dir, audiences=None, *, operations=None):
         "audiences": audiences,
         "operations": sorted(set(operations)),
     }}}, indent=2), encoding="utf-8")
-    wasm = compile_opa(policy_rego, "tn/polars/decision", data=policy_data,
-                       compiler=_opa_binary(), bundle=bundle)
+    wasm = _policy_module(policy_rego, policy_data, bundle)
     policy_wasm.write_bytes(wasm)
     return policy_wasm, policy_data
+
+
+def _policy_module(rego, data, bundle):
+    if sha256(REGO.encode()).hexdigest() != _RULE_SHA256:
+        return compile_opa(rego, ENTRYPOINT, data=data, compiler=_opa_binary(), bundle=bundle)
+    wasm = _RULE.with_suffix(".wasm").read_bytes()
+    if sha256(wasm).hexdigest() != _WASM_SHA256:
+        raise ValueError("Bundled Polars evaluator does not match the release")
+    _write_bundle(bundle, wasm, rego, data)
+    return wasm
+
+
+def _write_bundle(path, wasm, rego, data):
+    manifest = {"revision": "", "roots": [""], "rego_version": 1,
+                "wasm": [{"entrypoint": ENTRYPOINT, "module": "/policy.wasm"}]}
+    entries = {"data.json": data.read_bytes(), rego.name: rego.read_bytes(),
+               "policy.wasm": wasm, ".manifest": json.dumps(manifest).encode()}
+    with tarfile.open(path, "w:gz") as archive:
+        for name, content in entries.items():
+            info = tarfile.TarInfo("/" + name)
+            info.size = len(content)
+            archive.addfile(info, BytesIO(content))
 
 
 def _opa_binary():

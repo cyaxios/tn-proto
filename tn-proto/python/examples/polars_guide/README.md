@@ -73,7 +73,7 @@ Change B’s flag to `True` in `tables()` and run the example again. The total b
 
 ## Local execution
 
-Use Python 3.12 with Polars 1.39.3, TN-Proto, [TN-Polars](../../../../tn-polars/), [TN-Catalog](../../../../tn-catalog/README.md) and OPA on your path or at `TN_POLARS_OPA`. The publisher compiles the policies and registers each signed edition. The example starts an HTTP fixture by default. Set `TN_EXAMPLE_UNITY_URL` only for a disposable loopback Unity server. The tests also use pytest.
+Run the guide with the Python 3.12 environment created by the release installer. It includes Polars, TN-Proto, [TN-Polars](../../../../tn-polars/README.md) and [TN-Catalog](../../../../tn-catalog/README.md). The publisher combines the bundled OPA module with each table’s policy data and registers the signed edition. The example starts an HTTP fixture by default. Set `TN_EXAMPLE_UNITY_URL` only for a disposable loopback Unity server. The tests also use pytest.
 
 ```sh
 python governed.py

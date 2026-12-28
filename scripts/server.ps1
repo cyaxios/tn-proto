@@ -30,10 +30,18 @@ if (!(Get-Command ninja.exe -ErrorAction SilentlyContinue)) {
     if (!$dir) { throw 'Ninja is required.' }
     $env:PATH = (Split-Path $dir) + ';' + $env:PATH
 }
+$version = (Get-Content -Raw "$PSScriptRoot/../VERSION").Trim()
+if ($version -notmatch '^\d{4}\.\d{2}\.\d{2}$') { throw 'Invalid TN release version.' }
+$template = Join-Path $Source 'common/build-info.cpp.in'
+$info = Get-Content -Raw -LiteralPath $template
+$banner = 'fprintf(stderr, "TN-Llama ' + $version + ' (llama.cpp %s, commit %s)\n", llama_version, llama_commit());'
+$updated = $info -replace 'fprintf\(stderr, "(version: |TN-Llama )[^\r\n]+;', $banner
+if (!$updated.Contains($banner)) { throw 'Unable to identify the llama.cpp version banner.' }
+[IO.File]::WriteAllText($template, $updated)
 $cfg = @(
     '-G', 'Ninja', '-S', $Source, '-B', $Build,
     '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_SHARED_LIBS=OFF',
-    "-DLLAMA_BUILD_COMMIT=3f545bec-tn-$(Get-Content $PSScriptRoot/../VERSION)",
+    '-DLLAMA_BUILD_COMMIT=3f545bec',
     '-DLLAMA_BUILD_SERVER=ON', '-DLLAMA_BUILD_TESTS=OFF',
     '-DLLAMA_BUILD_EXAMPLES=OFF', '-DLLAMA_BUILD_TOOLS=ON',
     '-DLLAMA_BUILD_APP=OFF', '-DLLAMA_BUILD_UI=OFF', '-DLLAMA_USE_PREBUILT_UI=OFF',

@@ -4,5 +4,5 @@ members = ["crates/tn-runtime", "crates/tn-test-tools"]
 
 [workspace.package]
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "MIT OR Apache-2.0"

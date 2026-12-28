@@ -1,23 +1,15 @@
-"""Combine a governed account label with a total in dollars."""
-
-from tn_governed.values import TNNumeric, TNString
+"""Format signed balances in cents as a statement for an internal reviewer."""
 
 
-def statement(label: TNString, fund: TNNumeric, pension: TNNumeric) -> TNString:
-    total = fund + pension
-    heading = label.upper()
-    amount = total.as_string()
-    return heading + " $" + amount
-
-
-def review(context, label, fund, pension) -> str:
-    with context:
-        report = statement(label, fund, pension)
-    return report.reveal(context, destination="internal-review")
+def statement(label, fund, pension):
+    total = fund.value + pension.value
+    dollars, cents = divmod(total, 100)
+    return {"line": f"{label.value.upper()} ${dollars}.{cents:02d}"}
 
 
 if __name__ == "__main__":
     from _accounts import accounts
 
-    with accounts() as (context, label, fund, pension):
-        print(review(context, label, fund, pension))
+    with accounts() as (work, records, review):
+        reply = work.release(statement, *records)
+        print(review(reply))

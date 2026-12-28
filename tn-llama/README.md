@@ -19,7 +19,7 @@ text = reply.output_text
 
 ## Client setup
 
-Install the TN-Proto wheel for this checkout, then run `python -m pip install "./tn-llama[openai]"` from the repository root. Use the matching TN-Llama server. The server loads the model at startup. Set `TN_LLAMA_URL` and `TN_LLAMA_KEY` in the application environment or pass `base_url` and `api_key` explicitly. The name `portfolio` is a local alias for that deployment. Set `TN_LLAMA_MODEL` to use the same alias across clients. The default is `tn-llama`.
+Run `./install.ps1` from the Windows release folder for the client, OpenAI SDK and server. For a source checkout with the matching TN-Proto wheel installed, run `python -m pip install "./tn-llama[openai]"` from the repository root. The server loads the model at startup. Set `TN_LLAMA_URL` and `TN_LLAMA_KEY` in the application environment or pass `base_url` and `api_key` explicitly. The name `portfolio` is a local alias for that deployment. Set `TN_LLAMA_MODEL` to use the same alias across clients. The default is `tn-llama`.
 
 ```python
 from tn_llama_client.openai import OpenAI

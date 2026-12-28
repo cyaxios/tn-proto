@@ -6,42 +6,30 @@ Preparing and reviewing the statement.
 ### do_not_use_for
 External disclosure.
 ### consequences
-Record the operation before applying it.
+Require all signed inputs and reconcile the complete line with the ledger before display.
 ### on_violation_or_error
 Withhold the result.
 
 ## statement.fund
 ### instruction
-Include the fund amount in the portfolio balance in dollars.
+Include the fund amount in the portfolio balance in cents.
 ### use_for
 Preparing and reviewing the statement.
 ### do_not_use_for
 External disclosure.
 ### consequences
-Record the operation before applying it.
+Require all signed inputs and reconcile the complete line with the ledger before display.
 ### on_violation_or_error
 Withhold the result.
 
 ## statement.pension
 ### instruction
-Include the pension amount in the portfolio balance in dollars.
+Include the pension amount in the portfolio balance in cents.
 ### use_for
 Preparing and reviewing the statement.
 ### do_not_use_for
 External disclosure.
 ### consequences
-Record the operation before applying it.
+Require all signed inputs and reconcile the complete line with the ledger before display.
 ### on_violation_or_error
 Withhold the result.
-
-## statement.records
-### instruction
-Keep the ordered signed record of each monitored operation and disclosure.
-### use_for
-Verification by the statement application.
-### do_not_use_for
-External disclosure.
-### consequences
-Keep the context, signer and preceding record identifiable.
-### on_violation_or_error
-Stop verification.

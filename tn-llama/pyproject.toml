@@ -4,9 +4,9 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tn-llama-client"
-version = "2026.12.20"
+version = "2026.12.31"
 requires-python = ">=3.12"
-dependencies = ["tn-proto==2026.12.20"]
+dependencies = ["tn-proto==2026.12.31"]
 
 [project.optional-dependencies]
 openai = ["openai>=2.46,<3", "httpx>=0.28,<1"]

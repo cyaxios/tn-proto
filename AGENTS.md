@@ -38,7 +38,7 @@ Start at each HTTP request or response, prompt, database query, file, queue, cac
 | TN-Llama | `output_text`, `choices[0].message.content` | Use the admitted report in `raw.http_response.extensions["tn"]` with `with_raw_response`. Keep private fields out of prompts. |
 | TN DuckDB | `result.fetchall()` | Send `bytes(result)` to its approved audience. |
 | TN Polars | The table from `evaluate_release()` | Use `release_tn()` for a governed report. |
-| `tn_governed` | `reveal()` | Keep the governed value until the approved display step. |
+| TN PostgreSQL and Supabase | Query results and display strings | Store sealed publications through `Postgres.store`. Use the governed result for onward transfer. |
 
 `data` and `groups` are live views. Copying a field into an ordinary Python variable gives that variable no independent policy tracking. Converting it to JSON or bytes preserves only the value.
 

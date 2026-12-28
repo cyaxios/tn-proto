@@ -111,7 +111,10 @@ def test_signed_card_round_trips_the_release_assertion(tmp_path):
     cert_pem, key_pem = _make_certificate_chain()
     signed = sign_release_card(manifest, card, tmp_path / "card-signed.png",
                                cert_pem=cert_pem, key_pem=key_pem)
-    data = read_release_card(signed)
+    ca = x509.load_pem_x509_certificates(cert_pem)[-1].public_bytes(serialization.Encoding.PEM)
+    with pytest.raises(ValueError, match="trusted signer"):
+        read_release_card(signed)
+    data = read_release_card(signed, trust_anchors=ca.decode())
     assert data["policy_ref"] == TN_BODY["policy"]
     assert data["file_sha256"] == manifest["file_sha256"]
     assert data["covered_columns"] == ["var_factor"]
@@ -123,3 +126,17 @@ def test_unsigned_card_is_refused(tmp_path):
     card = make_release_card(manifest, tmp_path / "card.png")
     with pytest.raises(Exception):
         read_release_card(card)
+
+
+def test_card_with_changed_release_claim_is_refused(tmp_path):
+    manifest = released_manifest(tmp_path)
+    card = make_release_card(manifest, tmp_path / "card.png")
+    cert, key = _make_certificate_chain()
+    signed = sign_release_card(manifest, card, tmp_path / "signed.png", cert_pem=cert, key_pem=key)
+    ca = x509.load_pem_x509_certificates(cert)[-1].public_bytes(serialization.Encoding.PEM)
+    original = signed.read_bytes()
+    modified = original.replace(b"desk-risk", b"desk-test", 1)
+    assert original != modified
+    signed.write_bytes(modified)
+    with pytest.raises(ValueError, match="trusted signer"):
+        read_release_card(signed, trust_anchors=ca.decode())

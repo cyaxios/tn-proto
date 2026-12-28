@@ -54,7 +54,7 @@ class Demo:
         )
         return self.publisher.open(accepted, [group])
 
-    def issue(self, rule, rows, *, edition="v1"):
+    def issue(self, rule, rows, *, edition="v1", storage_uses=()):
         name, policy_id = rule.table, rule.table + ".md"
         admin = g.Governance.from_markdown(self.publisher.did, rule.markdown(), policy_id, "sql.table")
         draft = g.PolicyRevisionDraft.from_markdown(
@@ -67,7 +67,7 @@ class Demo:
         source = self.publisher.seal(g.GovernedDraft("sql.table", policy).group("input", {"rows": rows}))
         binding = g.ContractBinding(revision.id, name)
         draft = g.DatasetEditionDraft(name, edition, source, ["input"], [binding],
-                                      [USE, RELEASE, REVIEW], "grant:quickstart", [])
+                                      [USE, RELEASE, REVIEW, *storage_uses], "grant:quickstart", [])
         record = g.DatasetEdition.from_opened(self._metadata(draft, admin, "dataset_edition"))
         self.catalog.admit(record, self.dag, lambda r: r.writer == self.publisher.did)
         return bytes(source), self.catalog.select(name, edition, record.id, USE)

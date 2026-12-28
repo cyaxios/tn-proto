@@ -65,7 +65,9 @@ This adapter accepts the aggregate specified by the signed `Metric`. It supports
 
 ## Local execution
 
-Use Python 3.12 with the matching TN-Proto wheel installed. From this directory run
+After running `./install.ps1` in the Windows release folder, run `./.venv/Scripts/python.exe tn-duckdb/examples/quickstart.py`.
+
+For development in a source checkout with the matching TN-Proto wheel installed, run these commands from `tn-duckdb`.
 
 ```sh
 python -m pip install ../tn-catalog ".[test]"

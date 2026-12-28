@@ -56,7 +56,7 @@ Suppose the policy owner approves displaying the reconciled total on a local rev
 
 For a custom adapter, use `tn.policy.PolicyGate`. The gate evaluates each contributing contract and requires the exact actions your adapter implements. This screen implements `reconcile` by comparing the approved total to the ledger. A missing contract, an unexpected action or a failed comparison must prevent display.
 
-Work in a disposable copy of `tn-proto/python/examples/` or the installer's `example/` directory. Put the following rule in `review.rego`. The account policies share a content hash but have distinct references. Match each authority, full reference and revision against the approved configuration.
+Work in a disposable copy of `tn-proto/python/examples/`. Put the following rule in `review.rego`. The account policies share a content hash but have distinct references. Match each authority, full reference and revision against the approved configuration.
 
 ```rego
 package tn.review

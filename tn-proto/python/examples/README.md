@@ -20,7 +20,7 @@ Run these files from this directory with the TN packages installed. Each run cre
 
 A position arrives as a signed `tn.GovernedObject`. After verification and admission, `work.receive` returns a `tn.DataObject` containing the fields this workflow may open. Reading a numeric field through `left.value` yields a `tn.GovernedNumber`. It remembers the signed inputs while Python does the arithmetic. `work.release` signs the result as a `tn.GovernedObject` for the next reader.
 
-[Governed text and numbers](governed_types/README.md) follows the same balance into a formatted statement. This optional example uses the separate `tn-governed` package for `TNString` and `TNNumeric`. It shows which policies survive the conversion to text and when the result becomes an ordinary Python string.
+[Governed text and numbers](governed_types/README.md) follows the same balance into a formatted statement. The workflow checks the sources of the heading and both amounts before release.
 
 ## Policy checks before an integration
 

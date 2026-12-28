@@ -5,15 +5,18 @@ from pathlib import Path
 import subprocess
 import sys
 
+from check import PACKAGES, requirements, windows_python
 from wheels import portable_wheel
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTO = ROOT / "tn-proto"
 LLAMA = ROOT / "tn-llama"
-OUT = ROOT / "build"
+OUT = Path(os.environ.get("TN_BUILD_DIR", ROOT / "build")).resolve()
 TARGET = OUT / "target"
 WHEELS = OUT / "wheels"
 PYTHON = OUT / "env/Scripts/python.exe"
+LOCK = ROOT / "requirements-win-x64.txt"
+VERSION = (ROOT / "VERSION").read_text().strip()
 
 
 def run(*args, cwd=ROOT, **options):
@@ -21,8 +24,7 @@ def run(*args, cwd=ROOT, **options):
 
 
 def environment():
-    if sys.platform != "win32" or sys.version_info[:2] != (3, 12):
-        raise SystemExit("Use CPython 3.12 on Windows x64.")
+    windows_python()
     os.environ.update(
         CARGO_TARGET_DIR=str(TARGET),
         PYO3_PYTHON=sys.executable,
@@ -35,18 +37,30 @@ def environment():
     os.environ.setdefault("CARGO_BUILD_JOBS", "6")
 
 
-def python_packages():
-    run("uv", "venv", "--python", sys.executable, OUT / "env")
-    run("uv", "pip", "install", "--python", PYTHON, "hatchling>=1.27,<2")
+def build_wheels():
+    builder = OUT / "builder"
+    run("uv", "venv", "--python", sys.executable, builder)
+    python = builder / "Scripts/python.exe"
+    run("uv", "pip", "install", "--python", python, "hatchling>=1.27,<2")
     run("maturin", "build", "--release", "--locked", "--interpreter",
         sys.executable, "--out", WHEELS, cwd=PROTO / "python")
-    run(PYTHON, "-m", "hatchling", "build", "-t", "wheel", "-d", WHEELS, cwd=LLAMA)
+    for name in PACKAGES:
+        if name == "tn-proto":
+            continue
+        project = LLAMA if name == "tn-llama-client" else ROOT / name
+        run(python, "-m", "hatchling", "build", "-t", "wheel", "-d", WHEELS, cwd=project)
     for wheel in WHEELS.glob("*.whl"):
         portable_wheel(wheel, ROOT)
-    run(sys.executable, "-m", "pip", "download", "--only-binary=:all:", "--no-deps",
-        "--dest", OUT / "deps", "-r", ROOT / "requirements-win-x64.txt")
-    run("uv", "pip", "install", "--python", PYTHON, "--no-index",
-        "--find-links", OUT / "deps", *sorted(WHEELS.glob("*.whl")))
+
+
+def python_packages():
+    build_wheels()
+    run(sys.executable, "-I", "-m", "pip", "download", "--only-binary=:all:", "--no-deps",
+        "--dest", OUT / "deps", "--require-hashes", "-r", LOCK)
+    run("uv", "venv", "--python", sys.executable, OUT / "env")
+    install = ["uv", "pip", "install", "--python", PYTHON, "--no-index"]
+    run(*install, "--find-links", OUT / "deps", "--require-hashes", "-r", LOCK)
+    run(*install, "--find-links", WHEELS, *requirements(VERSION))
     run("uv", "pip", "check", "--python", PYTHON)
 
 

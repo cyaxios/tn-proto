@@ -217,3 +217,26 @@ def test_scalar_literal_projection_keeps_previous_small_group_obligations(tmp_pa
     with pytest.raises(PolicyDenied, match="group"):
         frame.group_by("g").agg(pl.col("x").sum()).select(pl.lit(7).alias("constant")).release(
             tmp_path / "out.parquet", to="public")
+
+
+def test_stock_rules_use_pinned_wasm_with_fresh_policy_data(tmp_path, monkeypatch):
+    import tarfile
+    import tn_polars.build as build
+
+    monkeypatch.setattr(build, "compile_opa", lambda *a, **kw: pytest.fail("unexpected compiler"))
+    rows = {"x": [1, 2]}
+    governed(tmp_path, rows, minimum=2).select(pl.col("x").sum()).release(
+        tmp_path / "ok.parquet", to="public")
+    first = (tmp_path / "data.json").read_bytes()
+    frame = governed(tmp_path, rows, minimum=3)
+    with pytest.raises(PolicyDenied):
+        frame.select(pl.col("x").sum()).release(tmp_path / "refused.parquet", to="public")
+    with tarfile.open(tmp_path / "bundle.tar.gz") as bundle:
+        assert bundle.extractfile("/policy.wasm").read() == (tmp_path / "policy.wasm").read_bytes()
+        assert bundle.extractfile("/data.json").read() == (tmp_path / "data.json").read_bytes() != first
+
+
+def test_bundled_evaluator_pin_is_checked(tmp_path, monkeypatch):
+    monkeypatch.setattr("tn_polars.build._WASM_SHA256", "0" * 64)
+    with pytest.raises(ValueError, match="evaluator"):
+        governed(tmp_path, {"x": [1, 2]})

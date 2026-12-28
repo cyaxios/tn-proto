@@ -125,3 +125,14 @@ def test_plain_delta_table_is_refused(tmp_path):
     pl.DataFrame({"a": [1]}).write_delta(tmp_path / "plain_delta")
     with pytest.raises(PolicyDenied, match="no tn-polars governance commit"):
         read_governed_delta(tmp_path / "plain_delta")
+
+
+def test_empty_delta_history_is_refused(tmp_path, monkeypatch):
+    class EmptyTable:
+        def history(self, limit):
+            assert limit == 1
+            return iter(())
+
+    monkeypatch.setattr("tn_polars.delta.DeltaTable", lambda path: EmptyTable())
+    with pytest.raises(PolicyDenied, match="no tn-polars governance commit"):
+        read_governed_delta(tmp_path / "empty_delta")

@@ -1,6 +1,6 @@
 [package]
 name = "tn-hibe-py"
-version = "0.0.1"
+version = "2026.12.31"
 edition.workspace = true
 rust-version.workspace = true
 description = "Python bindings for tn-hibe (BBG HIBE cipher), merged into the tn._native extension."

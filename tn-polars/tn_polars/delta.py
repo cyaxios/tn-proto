@@ -40,8 +40,8 @@ def read_governed_delta(path, *, current_policy=None):
     fail-closed rule as file releases.
     """
     table = DeltaTable(Path(path))
-    commit = table.history(1)[0]
-    if commit.get("tn_schema") != COMMIT_SCHEMA:
+    commit = next(iter(table.history(1)), None)
+    if not commit or commit.get("tn_schema") != COMMIT_SCHEMA:
         raise PolicyDenied(
             f"delta table {Path(path).name} carries no tn-polars governance commit. "
             "Its latest commit was not written by release_delta, so the governance "

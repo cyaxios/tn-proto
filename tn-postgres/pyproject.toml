@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tn-postgres"
+version = "2026.12.31"
+description = "Signed TN publications in PostgreSQL and Supabase with local aggregate reports"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "psycopg[binary]>=3.2,<4",
+    "tn-proto==2026.12.31",
+    "tn-catalog==2026.12.31",
+    "tn-duckdb==2026.12.31",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[tool.pytest.ini_options]
+pythonpath = ["examples", "../tn-duckdb/examples"]
+testpaths = ["tests"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["tn_postgres"]

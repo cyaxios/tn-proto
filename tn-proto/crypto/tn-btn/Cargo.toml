@@ -1,6 +1,6 @@
 [package]
 name = "tn-btn"
-version = "0.0.1"
+version = "2026.12.31"
 edition.workspace = true
 rust-version.workspace = true
 description = "Broadcast-Transaction encryption: NNL subset-difference with selective revocation."
