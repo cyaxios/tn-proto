@@ -49,12 +49,13 @@ with tn.Session(rules) as session:
         wire, use=tn.UseContext("ledger", "reconciliation", "read"),
         groups=["default"], decide=accept,
     )
-    if received.get("cents") != 2400:
+    ledger_cents = 2400
+    if received.get("cents") != ledger_cents:
         raise ValueError("Balance differs from the ledger")
     print("Balance reconciled")
 ```
 
-TN verifies the publication and calls `accept` to check the use, writer, type and contract before opening the requested group. The ledger comparison implements the policy's required action. Changing the expected ledger amount to `2401` withholds confirmation even when the message is authentic.
+TN verifies the publication and calls `accept` to check the use, writer, type and contract before opening the requested group. The ledger comparison implements the policy's required action. Changing `ledger_cents` to `2401` withholds confirmation even when the message is authentic.
 
 ## Calculate and reply
 

@@ -28,11 +28,12 @@ received = session.receive(
     wire, use=tn.UseContext("ledger", "reconciliation", "read"),
     groups=["default"], decide=accept,
 )
-if received.get("cents") != 2400:
+ledger_cents = 2400
+if received.get("cents") != ledger_cents:
     raise ValueError("Balance differs from the ledger")
 ```
 
-`expected` is the contract the application trusts. `forward()` returns the unchanged signed publication as bytes. On receipt TN verifies the signature, then calls the application's `accept` function to check the writer, type and policy before opening the balance. A ledger entry of 2,401 cents fails the comparison even when the signature is valid.
+`expected` is the contract the application trusts. `forward()` returns the unchanged signed publication as bytes. On receipt TN verifies the signature, then calls the application's `accept` function to check the writer, type and policy before opening the balance. Setting `ledger_cents` to `2401` fails the comparison even when the signature is valid.
 
 For a [file handoff between processes](docs/keys.md#file-handoff-between-processes), the publisher writes the bytes to disk. A second process loads its keys and checks the message for its own purpose.
 
@@ -90,7 +91,7 @@ Passing the function to `release` lets TN observe the comparisons as Python exec
 
 ## Policies, keys and messages
 
-A message can place account numbers and balances in different groups. A service that has only the balance keys can calculate a total without opening the account numbers.
+A message can place account numbers and balances in different groups. A service with keys for balances and `tn.agents` can calculate a total without opening the account numbers.
 
 TN carries the policy in the encrypted `tn.agents` group. The policy specifies the task, permitted and excluded uses, required actions and response to failure. The receiving application supplies the trusted writers and contracts, identifies the requested use and implements the required actions. For example, the SQLite adapter verifies the credited amount before committing a settlement. The [integration guide](INTEGRATIONS.md) shows how the shared Rust runtime evaluates compiled Open Policy Agent rules.
 

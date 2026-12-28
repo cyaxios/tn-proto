@@ -48,7 +48,7 @@ Download the archive for the machine that will run TN and the matching `.sha256`
 
 ### Windows
 
-Use PowerShell with 64-bit Python 3.12 on PATH. Compare the printed digest with the downloaded checksum before extraction.
+Use PowerShell with 64-bit Python 3.12 on PATH. The offline installer starts TN-Llama, which requires the Microsoft Visual C++ x64 Redistributable with the OpenMP runtime. Compare the printed digest with the downloaded checksum before extraction.
 
 ```powershell
 $name = "TN-2026.12.31-windows-x64"
@@ -59,6 +59,8 @@ Set-Location $name
 ./install.ps1
 ./.venv/Scripts/python.exe tn-proto/python/examples/portfolio_arithmetic.py
 ```
+
+For model hosting, follow the [TN-Llama CPU server instructions](https://github.com/cyaxios/tn-proto/blob/main/tn-llama/README.md#cpu-server). The short launch command in the ZIP omits required authentication and server options.
 
 The Windows archive includes the [DuckDB walkthrough](../tn-duckdb/walkthrough.html) inside `tn-src.zip` at `tn-src/tn-duckdb/walkthrough.html`.
 
