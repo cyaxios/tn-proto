@@ -92,25 +92,50 @@ def adapters():
                 cwd=SOURCE / project)
 
 
+def check_modules(archive, package, info, tag):
+    module = "tn" if package == "tn-proto" else package.replace("-", "_")
+    source = SOURCE / PACKAGES[package]
+    if package == "tn-llama-client":
+        source = source / "python"
+    allowed = {info + name for name in ("METADATA", "WHEEL", "RECORD")}
+    if package == "tn-proto":
+        binary = "tn/_native.pyd" if tag.endswith("win_amd64") else "tn/_native.abi3.so"
+        if not archive.getinfo(binary).file_size:
+            raise ValueError("Missing native extension")
+        license_name = info + "licenses/LICENSE"
+        if archive.read(license_name) != (SOURCE / "tn-proto/LICENSE").read_bytes():
+            raise ValueError("License differs from the protocol source")
+        allowed.update((binary, license_name, info + "sboms/tn-proto-native.cyclonedx.json"))
+    for path in (source / module).rglob("*"):
+        if path.is_file() and path.suffix in (".py", ".pyi", ".rego", ".wasm", ".typed"):
+            name = path.relative_to(source).as_posix()
+            if archive.read(name) != path.read_bytes():
+                raise ValueError(f"Tagged source differs from wheel for {name}")
+            allowed.add(name)
+    names = archive.namelist()
+    if info + "RECORD" not in names or len(set(names)) != len(names) or set(names) - allowed:
+        raise ValueError(f"Unexpected wheel content for {package}")
+
+
 def verify_wheel(wheel):
     with ZipFile(wheel) as z:
         entry, = [name for name in z.namelist() if name.endswith(".dist-info/METADATA")]
         meta = BytesParser().parsebytes(z.read(entry))
         package = meta["Name"]
-        if meta["Version"] != VERSION or not meta.get_payload() or not meta["Project-URL"]:
+        if package not in PACKAGES or meta["Version"] != VERSION or not meta.get_payload():
             raise ValueError(f"Missing or inconsistent metadata for {package}")
+        stem = f"{package.replace('-', '_')}-{VERSION}"
+        info = stem + ".dist-info/"
+        if entry != info + "METADATA" or not meta["Project-URL"]:
+            raise ValueError(f"Unexpected distribution identity for {package}")
+        tag, = BytesParser().parsebytes(z.read(info + "WHEEL")).get_all("Tag", [])
+        if wheel.name != f"{stem}-{tag}.whl":
+            raise ValueError(f"Filename and wheel metadata differ for {package}")
         if package != "tn-proto":
             deps = [d.replace(" ", "") for d in meta.get_all("Requires-Dist", [])]
-            if f"tn-proto=={VERSION}" not in deps:
-                raise ValueError(f"Missing release pin on {package}")
-        source = SOURCE / PACKAGES[package]
-        if package == "tn-llama-client":
-            source = source / "python"
-        mod = "tn" if package == "tn-proto" else package.replace("-", "_")
-        for path in (source / mod).rglob("*"):
-            if path.is_file() and path.suffix in (".py", ".pyi", ".rego", ".wasm", ".typed"):
-                if z.read(path.relative_to(source).as_posix()) != path.read_bytes():
-                    raise ValueError(f"Tagged source differs from wheel for {path}")
+            if tag != "py3-none-any" or f"tn-proto=={VERSION}" not in deps:
+                raise ValueError(f"Unexpected adapter tag or release pin on {package}")
+        check_modules(z, package, info, tag)
         print(package, wheel.name)
         return package
 
@@ -144,16 +169,41 @@ def smoke():
             run(sys.executable, "-B", "-s", examples / f"{example}.py")
 
 
+def verify_sdist_contents(package):
+    prefix = f"tn_proto-{VERSION}/"
+    required = {"PKG-INFO", "Cargo.toml", "Cargo.lock", "pyproject.toml",
+                "crypto/tn-py/src/lib.rs", "tn/__init__.py", "LICENSE"}
+    seen = set()
+    with tarfile.open(package) as archive:
+        for member in archive:
+            name = member.name.removeprefix(prefix)
+            if not member.isfile() or name == member.name or name in seen:
+                raise ValueError(f"Unexpected source archive entry {member.name}")
+            parts = Path(name).parts
+            if (Path(name).is_absolute() or "\\" in name or
+                    set(parts) & {"..", ".git", "target", ".tn", "__pycache__"}):
+                raise ValueError(f"Unwanted source path {name}")
+            seen.add(name)
+            if name == "PKG-INFO":
+                meta = BytesParser().parsebytes(archive.extractfile(member).read())
+                if meta["Name"] != "tn-proto" or meta["Version"] != VERSION:
+                    raise ValueError("Source archive metadata mismatch")
+            elif name in ("LICENSE", "Cargo.lock") or name.endswith(
+                (".rs", ".py", ".pyi", ".typed", ".json", "/Cargo.toml")
+            ):
+                root = SOURCE / "tn-proto"
+                path = root / "python" / name if name.startswith("tn/") else root / name
+                if archive.extractfile(member).read() != path.read_bytes():
+                    raise ValueError(f"Source distribution differs from tag for {name}")
+            elif name not in required | {"README.md"}:
+                raise ValueError(f"Unexpected source archive member {name}")
+    if required - seen:
+        raise ValueError(f"Incomplete source distribution: {sorted(required - seen)}")
+
+
 def verify_sdist():
     package, = DIST.glob("tn_proto-*.tar.gz")
-    with tarfile.open(package) as archive:
-        license_path = f"tn_proto-{VERSION}/LICENSE"
-        with archive.extractfile(license_path) as license_file:
-            if license_file.read() != (SOURCE / "tn-proto/LICENSE").read_bytes():
-                raise ValueError("The source distribution lacks the tagged license")
-        for name in archive.getnames():
-            if any(part in Path(name).parts for part in (".git", "target", ".tn", "__pycache__")):
-                raise ValueError(f"Unwanted source path {name}")
+    verify_sdist_contents(package)
     run(sys.executable, "-m", "twine", "check", "--strict", package)
     run(sys.executable, "-m", "pip", "install", "--no-deps", "--force-reinstall", package)
     smoke()

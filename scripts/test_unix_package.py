@@ -102,6 +102,7 @@ class NativePackage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "bin").mkdir()
+            (root / "out").mkdir()
             (root / "bin/tn-llama").write_bytes(b"unidentified server")
             with self.assertRaises(FileNotFoundError):
                 package_unix.stage_server(None, root, root / "out", "release")

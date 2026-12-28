@@ -26,11 +26,18 @@ Use the package for the operation your application performs. Each adapter declar
 | Run governed Polars calculations | `tn-polars==2026.12.31` | `tn_polars` |
 | Call a TN-Llama server | `"tn-llama-client[openai]==2026.12.31"` | `tn_llama_client` |
 
+The [signed Polars guide](../tn-proto/python/examples/polars_guide/README.md) loads tables through the catalog. Install both packages before running it from the source tree.
+
+```sh
+python -m pip install "tn-polars==2026.12.31" "tn-catalog==2026.12.31"
+python tn-proto/python/examples/polars_guide/governed.py
+```
+
 Install `"tn-polars[cards,delta]==2026.12.31"` for release cards and Delta Lake. The model client connects to an existing server. To host one, use a platform archive and supply the model, keys and [runtime configuration](../tn-llama/README.md#cpu-server).
 
 ## Offline installations
 
-Download the archive for the machine that will run TN and the matching `.sha256` file from [TN 2026.12.31](https://github.com/cyaxios/tn-proto/releases/tag/v2026.12.31). Each installer creates a new `.venv` with CPython 3.12, checks file hashes, installs local wheels and runs a signed exchange. Choose a fresh folder so that an existing environment remains intact.
+Download the archive for the machine that will run TN and the matching `.sha256` file from [TN 2026.12.31](https://github.com/cyaxios/tn-proto/releases/tag/v2026.12.31). Each installer creates a new `.venv` with CPython 3.12, checks file hashes, installs local wheels and runs a signed exchange. Choose a fresh folder so that an existing environment remains intact. To activate it afterward, use the activation command for your platform above.
 
 | System | Archive | Installer |
 | --- | --- | --- |
@@ -53,6 +60,8 @@ Set-Location $name
 ./.venv/Scripts/python.exe tn-proto/python/examples/portfolio_arithmetic.py
 ```
 
+The Windows archive includes the [DuckDB walkthrough](../tn-duckdb/walkthrough.html) inside `tn-src.zip` at `tn-src/tn-duckdb/walkthrough.html`.
+
 ### Linux and macOS
 
 Use the name from the table for your CPU. Python 3.12 must include `venv` and pip. These commands use Linux x86-64. On macOS replace the value of `name` and use `shasum -a 256 -c "$name.tar.gz.sha256"` for the checksum.
@@ -70,6 +79,10 @@ Both peers print `3900 cents reconciled`. The exercise uses temporary local iden
 
 ## Platform checks
 
-The native wheels target 64-bit Windows, Linux with glibc on x86-64 and Arm64, and macOS on Intel and Apple silicon. The prebuilt macOS packages target macOS 13 or newer. On Intel Macs the offline archive supplies the compiled cryptography dependency. A pip source build may require Xcode command line tools, Rust and OpenSSL.
+The protocol wheels cover Windows x64, Linux x86-64 and Arm64 with glibc 2.28 or newer, and macOS 13 or newer on Intel and Apple silicon.
+
+The Linux offline archive includes the CPU server. Use Ubuntu 22.04 with current system libraries or an equivalent distribution providing glibc 2.34 and `GLIBCXX_3.4.30` in libstdc++. The x86-64 CPU servers use AVX2, F16C and FMA instructions.
+
+On Intel Macs the offline archive includes a compiled cryptography dependency. A pip source build may require the Xcode command line tools, Rust and OpenSSL.
 
 If pip starts a Rust build when you expect a binary, run `python -m pip debug --verbose` and compare the interpreter, architecture and platform tags with the release files. To require a prebuilt protocol wheel, add `--only-binary tn-proto` to the install command.

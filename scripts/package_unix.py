@@ -125,6 +125,8 @@ def stage_server(release, build, dest, commit):
 
 def stage_files(release, dest, target, commit):
     release.stage_guides(dest)
+    walkthrough = "tn-duckdb/walkthrough.html"
+    shutil.copyfile(release.ROOT / walkthrough, dest / walkthrough)
     for name in ("VERSION", "scripts/check.py", "AGENTS.md", "INTEGRATIONS.md"):
         shutil.copyfile(release.ROOT / name, dest / Path(name).name)
     shutil.copyfile(SCRIPTS.parent / "llms.txt", dest / "llms.txt")

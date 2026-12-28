@@ -7,7 +7,7 @@ Start with [installation](docs/install.md), [signed messages](docs/protocol.md) 
 - [Development and review rules](AGENTS.md) cover ordinary Python calculations, signed publication, adapter outputs and plaintext integrations.
 - Use `work.receive(wire)` to admit an input. Use `work.release(left.value + right.value)` to publish a sum under both inputs' policies.
 - Pass a function to `work.release(eligible_total, accounts)` when a filter controls the answer. Every eligibility check can affect the total.
-- Send the signed `bytes(reply)` to its intended recipient. Trace ordinary values from `get()`, `data`, `reveal()`, model text and materialized rows to every destination, including logs and prompts. Check the policy and required actions for each use.
+- Send the signed `bytes(reply)` to its intended recipient. Trace ordinary values from `get()`, `data`, `fetchall()`, model text and materialized rows to every destination, including logs and prompts. Check the policy and required actions for each use.
 - [Applying TN policies at application boundaries](INTEGRATIONS.md) shows how to translate policy terms into Rego, evaluate all contributing contracts and enforce the required actions in Python.
 - Use `tn.sqlite.Outbox` for a transactional receipt ledger. For custom adapters, use `tn.policy.PolicyGate` with the shared Rust evaluator. Keep Rego compilation in the build and decisions in the adapter.
 - Check each plaintext handoff at the adapter before the call. Use independently reviewed rules for the actual purpose, destination, operation and fields. Stop on missing permission or unsupported actions. Test that refusal leaves the destination untouched.

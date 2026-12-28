@@ -58,4 +58,8 @@ Wait for the protocol package to appear on PyPI. Install its pinned version in a
 gh workflow run publish-python.yml --ref main -f wheels="$WHEELS" -f target=adapters
 ```
 
-Compare the published digests with the checked files. Run `python -m pip check` and the [portfolio exchange](../tn-proto/python/examples/portfolio_arithmetic.py) with the index packages installed.
+After publication, verify clean PyPI installs on each platform. The workflow compares downloaded wheel digests with the checked artifacts, runs `python -m pip check` and exercises signed messages and adapters.
+
+```sh
+gh workflow run verify-python.yml --ref main -f wheels="$WHEELS"
+```
