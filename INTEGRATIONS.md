@@ -23,6 +23,20 @@ At build time, map each signed instruction to code and a test. Include inputs th
 
 At runtime, TN authenticates the message. Check the writer, contracts, groups, use and source IDs during admission. For each plaintext handoff, check the actual purpose, destination, operation and fields. Open Policy Agent (OPA) can make that decision using rules you write in Rego. Your application performs the required actions. OPA cannot infer them from Markdown.
 
+## Choosing the adapter
+
+When a report includes only eligible accounts, changing an eligibility flag changes the total. Both the balances and the eligibility table contribute policy. Keep the SQL or Polars expression in the application. Give the adapter the signed sources and the intended use.
+
+| Application call | What TN checks or performs |
+| --- | --- |
+| `catalog.resolve(session, datasets, use)` | Checks the active Unity assignment, issuer and eligible use. Verifies the sealed source against the signed edition. |
+| `con.sql(query)` | Checks the signed metric for each table before DuckDB receives rows. Applies the strictest public minimum, key checks, rounding and credits. |
+| `frame.release_tn(...)` | Evaluates the policies of output and selection columns, including filters and join keys. Preserves the signed sources. |
+| `client.responses.create(...)` | TN-Llama checks the requested sections, tools and attribution. The client verifies the signed request digest and projects the approved report text. |
+| `ledger.apply(request)` | Checks lookup and storage separately and reconciles the saved request, row and receipt before commit. |
+
+Each adapter uses TN's local Rust evaluator. The approved rules describe the actions the adapter can perform. An unsupported parameter, missing action or evaluation error stops that operation. A configured Unity connection looks up the current assignment. Evaluating a rule alone never fetches data.
+
 ## Using a TN adapter
 
 For a SQLite credit ledger, start with `governed_outbox.py`. The compiled rules ship with the example. Configure the trusted writer, contract, database path, field mapping and receipt recipient once. The worker passes the signed request directly to the ledger.

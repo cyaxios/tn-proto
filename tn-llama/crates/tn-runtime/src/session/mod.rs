@@ -114,6 +114,7 @@ struct SessionCore {
 }
 
 pub(crate) struct GovernedSessionState {
+    pub policy: crate::report_policy::ReportPolicy,
     pub input: Arc<crate::governed_input::GovernedInputRuntime>,
     pub output: Arc<crate::output_tn::GovernedOutputPublisher>,
     pub view: Option<tn_core::governed::GovernanceView>,
@@ -181,18 +182,7 @@ impl Session {
         let row_hash = admitted.request.object.id().to_string();
         let request_digest = admitted.request.request_digest.clone();
         let user_content = admitted.request.messages[0].content.clone();
-        let source_id = row_hash.clone();
-        let client_trace = vec![ClientTraceEvent {
-            ordinal: 1,
-            event: "admission".to_string(),
-            state: "governance_admission".to_string(),
-            task_id: None,
-            slot_id: None,
-            row_hash: Some(row_hash.clone()),
-            selected_sections: Vec::new(),
-            tool_name: None,
-            event_id: Some(source_id),
-        }];
+        let client_trace = Self::admission_trace(&row_hash);
         let session = Self {
             core: Arc::new(Mutex::new(SessionCore {
                 run_id,
@@ -222,6 +212,20 @@ impl Session {
             admit_governance(&mut core)?;
         }
         Ok(session)
+    }
+
+    fn admission_trace(row_hash: &str) -> Vec<ClientTraceEvent> {
+        vec![ClientTraceEvent {
+            ordinal: 1,
+            event: "admission".to_string(),
+            state: "governance_admission".to_string(),
+            task_id: None,
+            slot_id: None,
+            row_hash: Some(row_hash.to_owned()),
+            selected_sections: Vec::new(),
+            tool_name: None,
+            event_id: Some(row_hash.to_owned()),
+        }]
     }
 
     #[must_use]
@@ -255,37 +259,50 @@ impl Session {
             Ok(context) => context,
             Err(error) => return Err(terminalize(&mut core, error, FailedSink::None)),
         };
-        let request_json = (|| -> Result<Vec<u8>, TnLlamaError> {
-            match phase {
-                Phase::GovernanceRead | Phase::CommitmentEcho => Err(session_error(
-                    "tn_turn_phase_mismatch",
-                    "reserved model phase cannot issue a turn",
-                )),
-                Phase::SectionSelection => {
-                    let (governance_hash, encrypted_data) = governed_hash_keys(&core)?;
-                    decrypt_turn_body(
-                        &core.user_content,
-                        &encrypted_data,
-                        &governance_hash,
-                        &governance_context,
-                        core.report_contract.separate_governance_message,
-                        core.final_max_tokens,
-                    )
-                }
-                Phase::GovernedAction => governed_action_request(&core, &governance_context),
+        let request_json = Self::turn_request(&core, phase, &governance_context)
+            .map_err(|error| terminalize(&mut core, error, FailedSink::None))?;
+        self.issue_turn(&mut core, phase, request_json, &governance_context)
+    }
+
+    fn turn_request(
+        core: &SessionCore,
+        phase: Phase,
+        governance_context: &BTreeMap<String, Value>,
+    ) -> Result<Vec<u8>, TnLlamaError> {
+        match phase {
+            Phase::GovernanceRead | Phase::CommitmentEcho => Err(session_error(
+                "tn_turn_phase_mismatch",
+                "reserved model phase cannot issue a turn",
+            )),
+            Phase::SectionSelection => {
+                let (governance_hash, encrypted_data) = governed_hash_keys(core)?;
+                decrypt_turn_body(
+                    &core.user_content,
+                    &encrypted_data,
+                    &governance_hash,
+                    governance_context,
+                    core.report_contract.separate_governance_message,
+                    core.final_max_tokens,
+                )
             }
-        })();
-        let request_json = match request_json {
-            Ok(body) => body,
-            Err(error) => return Err(terminalize(&mut core, error, FailedSink::None)),
-        };
+            Phase::GovernedAction => governed_action_request(core, governance_context),
+        }
+    }
+
+    fn issue_turn(
+        &self,
+        core: &mut SessionCore,
+        phase: Phase,
+        request_json: Vec<u8>,
+        governance_context: &BTreeMap<String, Value>,
+    ) -> Result<ModelTurn, TnLlamaError> {
         let digest = model_request_digest(&request_json);
         core.next_turn_serial += 1;
         let serial = core.next_turn_serial;
         let n_predict = core.final_max_tokens;
-        let context_digest = match governance_context_digest(&governance_context) {
+        let context_digest = match governance_context_digest(governance_context) {
             Ok(digest) => digest,
-            Err(error) => return Err(terminalize(&mut core, error, FailedSink::None)),
+            Err(error) => return Err(terminalize(core, error, FailedSink::None)),
         };
         core.outstanding = Some(OutstandingTurn {
             serial,

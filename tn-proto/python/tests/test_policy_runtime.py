@@ -128,3 +128,20 @@ def test_malformed_data_cannot_reuse_approved_data(module_bytes):
     assert evaluator(module_bytes).decide(REQUEST).allow is True
     with pytest.raises(PolicyDenied):
         OpaEvaluator.from_bytes(module_bytes, b"{").decide(REQUEST)
+
+
+def test_required_actions_must_agree_in_order_and_parameters(module_bytes):
+    policy = evaluator(module_bytes)
+    policy.require(REQUEST, actions=ACTIONS)
+    for actions in [[], ACTIONS[::-1], ACTIONS[:1], [*ACTIONS, ACTIONS[0]]]:
+        with pytest.raises(PolicyDenied):
+            policy.require(REQUEST, actions=actions)
+    with pytest.raises(PolicyDenied):
+        policy.require(REQUEST | {"destination": "remote"})
+
+
+def test_boolean_action_parameter_is_not_an_integer(module_bytes):
+    action = {"action": "round", "digits": True}
+    policy = evaluator(module_bytes, APPROVAL | {"actions": [action]})
+    with pytest.raises(PolicyDenied):
+        policy.require(REQUEST, actions=[{"action": "round", "digits": 1}])

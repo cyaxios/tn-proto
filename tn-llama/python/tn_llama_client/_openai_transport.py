@@ -8,8 +8,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+from tn.policy import OpaEvaluator
 from tn.governed import GovernedError, NotEntitled, UseDenied
 
+from ._render import load_rules, render_text
 from .clients import NativeOutputReader, _denial_code
 from .protocol import (
     NativeModelRelease,
@@ -74,6 +76,7 @@ class Binding:
     api_key: str = field(repr=False)
     model: str
     reader: NativeOutputReader
+    rules: OpaEvaluator = field(default_factory=load_rules, repr=False)
 
     def prepare(self, request: httpx.Request) -> tuple[httpx.Request, str]:
         field = _ENDPOINTS.get(request.url.path)
@@ -100,12 +103,9 @@ class Binding:
     def admit(self, path: str, digest: str, raw: bytes) -> httpx.Response:
         release = NativeModelRelease.from_http_json(raw)
         report = self.reader.open(release, expected_request_digest=digest if release.tool_objects else None)
-        if report.get("request_digest") != digest:
-            raise ValueError("Signed report does not match the submitted request.")
-        text = report.get("report_html")
-        if not isinstance(text, str):
-            raise ValueError("Expected a signed text report.")
-        content = _result(_ENDPOINTS[path], self.model, release, text)
+        endpoint = _ENDPOINTS[path]
+        text = render_text(self.rules, self.reader, report, endpoint, digest)
+        content = _result(endpoint, self.model, release, text)
         return httpx.Response(200, json=content, extensions={"tn": report})
 
 

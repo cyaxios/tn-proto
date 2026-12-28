@@ -11,6 +11,7 @@ use crate::contract::ReportContract;
 use crate::governed_input::{parse_governed_object_request, GovernedInputRuntime, InputCatalog};
 use crate::model_protocol::session_error;
 use crate::output_tn::GovernedOutputPublisher;
+use crate::report_policy::ReportPolicy;
 use crate::sensitive_trace::{
     BuildMetadata, SensitiveTrace, SensitiveTraceEvent, SensitiveTraceKind, SensitiveTraceSink,
 };
@@ -37,15 +38,14 @@ pub(crate) struct RuntimeInner {
     trace: RuntimeTraces,
     pub(crate) report_contract: Arc<ReportContract>,
     pub(crate) governed_input: InputCatalog,
+    report_policy: ReportPolicy,
     pub(crate) governed_output: Arc<GovernedOutputPublisher>,
     pub(crate) tool_dispatcher: Arc<ToolDispatcher>,
     pub(crate) final_max_tokens: u32,
 }
 
 impl GovernedRuntime {
-    pub fn from_config(
-        config: RuntimeConfig,
-    ) -> Result<Self, TnLlamaError> {
+    pub fn from_config(config: RuntimeConfig) -> Result<Self, TnLlamaError> {
         validate_config(&config)?;
         let audit_path = config.audit_path.clone();
         let trace_dir = config.raw_trace_dir.clone();
@@ -73,11 +73,7 @@ impl GovernedRuntime {
         A: Fn(&str) -> io::Result<Arc<dyn DecisionAudit>> + Send + Sync + 'static,
         T: Fn(&str) -> io::Result<Arc<dyn SensitiveTraceSink>> + Send + Sync + 'static,
     {
-        Self::from_sinks(
-            config,
-            audit_factory,
-            trace_factory,
-        )
+        Self::from_sinks(config, audit_factory, trace_factory)
     }
 
     fn from_sinks<A, T>(
@@ -90,22 +86,11 @@ impl GovernedRuntime {
         T: Fn(&str) -> io::Result<Arc<dyn SensitiveTraceSink>> + Send + Sync + 'static,
     {
         validate_config(&config)?;
-        let limits = RequestLimits {
-            max_request_bytes: config.max_request_bytes,
-            max_message_bytes: config.max_message_bytes,
-            expected_event_type: config.expected_event_type.clone(),
-            allowed_input_groups: config.allowed_input_groups.clone(),
-        };
+        let limits = Self::limits(&config);
         let report_contract = Arc::new(config.report_contract.clone());
         let governed_output = Arc::new(GovernedOutputPublisher::from_config(&config)?);
         let tool_dispatcher = configured_tools(&report_contract, &governed_output)?;
-        let profile = config.governed_objects.clone().ok_or_else(|| {
-            session_error(
-                "tn_session_state",
-                "runtime configuration lacks the governed object profile",
-            )
-        })?;
-        let governed_input = InputCatalog::new(GovernedInputRuntime::load(profile)?)?;
+        let (governed_input, report_policy) = Self::input(&config)?;
         let run_id = Uuid::now_v7().to_string();
         let audit = audit_factory(&run_id).map_err(|_| {
             session_error(
@@ -117,7 +102,10 @@ impl GovernedRuntime {
             RuntimeTraces::PerSession(Arc::new(trace_factory))
         } else {
             RuntimeTraces::Shared(trace_factory(&run_id).map_err(|_| {
-                session_error("tn_sensitive_trace_append_failed", "sensitive trace sink could not be created")
+                session_error(
+                    "tn_sensitive_trace_append_failed",
+                    "sensitive trace sink could not be created",
+                )
             })?)
         };
         Ok(Self {
@@ -129,6 +117,7 @@ impl GovernedRuntime {
                 trace,
                 report_contract,
                 governed_input,
+                report_policy,
                 governed_output,
                 tool_dispatcher: Arc::new(tool_dispatcher),
                 final_max_tokens: config.final_max_tokens,
@@ -136,36 +125,102 @@ impl GovernedRuntime {
         })
     }
 
+    fn input(config: &RuntimeConfig) -> Result<(InputCatalog, ReportPolicy), TnLlamaError> {
+        let profile = config.governed_objects.clone().ok_or_else(|| {
+            session_error(
+                "tn_session_state",
+                "runtime configuration lacks the governed object profile",
+            )
+        })?;
+        let report_policy = ReportPolicy::new(&profile, &config.report_contract)?;
+        let governed_input = InputCatalog::new(GovernedInputRuntime::load(profile)?)?;
+        Ok((governed_input, report_policy))
+    }
+
+    fn limits(config: &RuntimeConfig) -> RequestLimits {
+        RequestLimits {
+            max_request_bytes: config.max_request_bytes,
+            max_message_bytes: config.max_message_bytes,
+            expected_event_type: config.expected_event_type.clone(),
+            allowed_input_groups: config.allowed_input_groups.clone(),
+        }
+    }
+
     pub fn start_session(&self, raw: &[u8]) -> Result<Session, TnLlamaError> {
         self.start_session_correlated(raw).1
     }
 
-    pub(crate) fn start_session_correlated(&self, raw: &[u8]) -> (Option<String>, Result<Session, TnLlamaError>) {
+    pub(crate) fn start_session_correlated(
+        &self,
+        raw: &[u8],
+    ) -> (Option<String>, Result<Session, TnLlamaError>) {
         match &self.inner.trace {
-            RuntimeTraces::Shared(trace) => (None, self.admit_session(raw, &self.inner.run_id,
-                Arc::clone(&self.inner.audit), Arc::clone(trace))),
+            RuntimeTraces::Shared(trace) => (
+                None,
+                self.admit_session(
+                    raw,
+                    &self.inner.run_id,
+                    Arc::clone(&self.inner.audit),
+                    Arc::clone(trace),
+                ),
+            ),
             RuntimeTraces::PerSession(factory) => {
                 let id = Uuid::now_v7().to_string();
-                let result = factory(&id).map_err(|_| session_error("tn_sensitive_trace_append_failed",
-                    "request trace sink could not be created")).and_then(|trace| {
-                    let audit = Arc::new(crate::audit::SessionAudit::new(Arc::clone(&self.inner.audit), id.clone()));
-                    let result = self.admit_session(raw, &id, audit, Arc::clone(&trace));
-                    if let Err(error) = &result {
-                        trace.append(SensitiveTraceEvent {
-                            run_id: &id, phase: None, kind: SensitiveTraceKind::Error, task_id: None, slot_id: None,
-                            request_json: None, rendered_prompt: None, runnable_manifest: None,
-                            raw_model_output: None, parsed_content: None, error_code: Some(error.code()),
-                        }).map_err(|_| session_error("tn_sensitive_trace_append_failed", "request rejection trace append failed"))?;
-                    }
-                    result
-                });
+                let result = factory(&id)
+                    .map_err(|_| {
+                        session_error(
+                            "tn_sensitive_trace_append_failed",
+                            "request trace sink could not be created",
+                        )
+                    })
+                    .and_then(|trace| {
+                        let audit = Arc::new(crate::audit::SessionAudit::new(
+                            Arc::clone(&self.inner.audit),
+                            id.clone(),
+                        ));
+                        let result = self.admit_session(raw, &id, audit, Arc::clone(&trace));
+                        if let Err(error) = &result {
+                            Self::trace_rejection(trace.as_ref(), &id, error)?;
+                        }
+                        result
+                    });
                 (Some(id), result)
             }
         }
     }
 
-    fn admit_session(&self, raw: &[u8], run_id: &str, audit: Arc<dyn DecisionAudit>, trace: Arc<dyn SensitiveTraceSink>) -> Result<Session, TnLlamaError> {
-        let reservation_id = run_id.to_owned();
+    fn trace_rejection(
+        trace: &dyn SensitiveTraceSink,
+        id: &str,
+        error: &TnLlamaError,
+    ) -> Result<(), TnLlamaError> {
+        trace
+            .append(SensitiveTraceEvent {
+                run_id: id,
+                phase: None,
+                kind: SensitiveTraceKind::Error,
+                task_id: None,
+                slot_id: None,
+                request_json: None,
+                rendered_prompt: None,
+                runnable_manifest: None,
+                raw_model_output: None,
+                parsed_content: None,
+                error_code: Some(error.code()),
+            })
+            .map_err(|_| {
+                session_error(
+                    "tn_sensitive_trace_append_failed",
+                    "request rejection trace append failed",
+                )
+            })
+    }
+
+    fn trace_ingress(
+        trace: &dyn SensitiveTraceSink,
+        run_id: &str,
+        raw: &[u8],
+    ) -> Result<(), TnLlamaError> {
         if trace
             .append(SensitiveTraceEvent {
                 run_id,
@@ -187,34 +242,47 @@ impl GovernedRuntime {
                 "request ingress trace append failed",
             ));
         }
+        Ok(())
+    }
+
+    fn request(
+        &self,
+        raw: &[u8],
+        audit: &dyn DecisionAudit,
+    ) -> Result<(Arc<GovernedInputRuntime>, crate::AcceptedGovernedRequest), TnLlamaError> {
         let input = &self.inner.governed_input;
-        let (input, accepted) = match input.snapshot().and_then(|snapshot| {
+        match input.snapshot().and_then(|snapshot| {
             let request = parse_governed_object_request(raw, &self.inner.limits, &snapshot.config)?;
             Ok((snapshot, request))
         }) {
-            Ok(value) => value,
+            Ok(value) => Ok(value),
             Err(error) => {
-                append_runtime_terminal_audit(audit.as_ref(), "received", "", "", error.code())
-                    .map_err(|_| {
+                append_runtime_terminal_audit(audit, "received", "", "", error.code()).map_err(
+                    |_| {
                         session_error(
                             "tn_audit_append_failed",
                             "request rejection audit append failed",
                         )
-                    })?;
-                return Err(error);
+                    },
+                )?;
+                Err(error)
             }
-        };
+        }
+    }
+
+    fn reserve(
+        &self,
+        accepted: crate::AcceptedGovernedRequest,
+        run_id: &str,
+        audit: &dyn DecisionAudit,
+    ) -> Result<crate::admission::AdmittedGovernedRequest, TnLlamaError> {
         let object_id = accepted.object.id().to_owned();
         let request_digest = accepted.request_digest.clone();
-        let admitted = match self
-            .inner
-            .admission
-            .admit_governed(accepted, &reservation_id)
-        {
+        let admitted = match self.inner.admission.admit_governed(accepted, run_id) {
             Ok(admitted) => admitted,
             Err(error) => {
                 append_runtime_terminal_audit(
-                    audit.as_ref(),
+                    audit,
                     "received",
                     &object_id,
                     &request_digest,
@@ -230,7 +298,7 @@ impl GovernedRuntime {
             }
         };
         append_runtime_audit(
-            audit.as_ref(),
+            audit,
             "standalone_object_reserved",
             "received",
             "governance_admission",
@@ -248,6 +316,19 @@ impl GovernedRuntime {
                 "object admission audit append failed",
             )
         })?;
+        Ok(admitted)
+    }
+
+    fn admit_session(
+        &self,
+        raw: &[u8],
+        run_id: &str,
+        audit: Arc<dyn DecisionAudit>,
+        trace: Arc<dyn SensitiveTraceSink>,
+    ) -> Result<Session, TnLlamaError> {
+        Self::trace_ingress(trace.as_ref(), run_id, raw)?;
+        let (input, request) = self.request(raw, audit.as_ref())?;
+        let admitted = self.reserve(request, run_id, audit.as_ref())?;
         Session::new(
             run_id.to_owned(),
             admitted,
@@ -259,6 +340,7 @@ impl GovernedRuntime {
             crate::session::GovernedSessionState {
                 input,
                 output: Arc::clone(&self.inner.governed_output),
+                policy: self.inner.report_policy.clone(),
                 view: None,
                 route: None,
                 data: None,
@@ -269,9 +351,7 @@ impl GovernedRuntime {
     }
 }
 
-fn validate_config(
-    config: &RuntimeConfig,
-) -> Result<(), TnLlamaError> {
+fn validate_config(config: &RuntimeConfig) -> Result<(), TnLlamaError> {
     let absolute_paths = [
         config.input_index_key_path.as_path(),
         config.output_tn_config_path.as_path(),

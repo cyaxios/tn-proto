@@ -16,6 +16,8 @@ Pass a governed frame to the same function. TN-Polars tracks `balance` as a valu
 
 The [signed tables example](../tn-proto/python/examples/polars_guide/README.md) loads the active editions from Unity Catalog, joins balances with a separate eligibility table and verifies the signed report.
 
+For signed frames, use `release_tn` to preserve every contributing contract. A standalone frame can use `governed_handoff`. If a refused release permits a warning, the configured directive must match the policy and the compliance endpoint must respond directly with HTTP 2xx. A queued notification leaves the release blocked.
+
 ## Local tests
 
 With Python 3.12, install the TN-Proto wheel from the same release. Set `TN_POLARS_OPA` to the OPA executable or put `opa` on your path. OPA compiles the policies to WebAssembly. TN-Polars supplies column sources, selection inputs and aggregate counts to TN's shared Rust runtime. The runtime evaluates the compiled rules locally. Loading an approved compiled policy requires only the matching TN wheels and their dependencies.

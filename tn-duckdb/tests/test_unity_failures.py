@@ -149,3 +149,53 @@ def test_incomplete_policy_index(published, monkeypatch):
     monkeypatch.setattr(server, "lookup", incomplete)
     with pytest.raises(CatalogError, match="incomplete"):
         revenue(con)
+
+
+@pytest.mark.parametrize("step", ["dataset_edition", "policy_revision", "resolve_source"])
+def test_catalog_refusal_stops_before_requesting_sealed_rows(published, monkeypatch, step):
+    from tn.policy import Decision, OpaEvaluator
+
+    _, _, _, con = published
+    observations = []
+    original = OpaEvaluator.decide
+
+    def refuse(self, request):
+        key = request.get("group", request["operation"])
+        observations.append(key)
+        if key == step:
+            return Decision(True, "unexpected action", "test", ({"action": "send_elsewhere"},))
+        return original(self, request)
+
+    monkeypatch.setattr(OpaEvaluator, "decide", refuse)
+    monkeypatch.setattr(con._catalog, "_source", lambda _: pytest.fail("Refused source was fetched"))
+    with pytest.raises(CatalogError, match="action refused"):
+        revenue(con)
+    assert observations[-1] == step
+
+
+def test_catalog_checks_signed_metadata_and_requested_use(published, monkeypatch):
+    from tn.policy import OpaEvaluator
+
+    _, _, selection, con = published
+    requests = []
+    original = OpaEvaluator.decide
+
+    def capture(self, request):
+        if request["operation"] in {"inspect_metadata", "resolve_source"}:
+            requests.append(request)
+        return original(self, request)
+
+    monkeypatch.setattr(OpaEvaluator, "decide", capture)
+    assert revenue(con).fetchall()
+    edition, revision, fetch = requests
+    assert edition["object_id"] == selection.edition_record_id
+    assert revision["object_id"] == selection.record.contracts[0].revision_id
+    assert fetch["source_id"] == selection.source_object_id
+    rules = con._catalog._access._rules
+    for request in [
+        edition | {"group": "input"}, revision | {"expected_id": edition["object_id"]},
+        fetch | {"use": fetch["use"] | {"purpose": "another purpose"}},
+        fetch | {"scope": "different_table"}, fetch | {"writer": "untrusted"},
+        fetch | {"selected_revision": "obsolete"}, fetch | {"selected_source_id": "wrong"},
+    ]:
+        assert original(rules, request).allow is False

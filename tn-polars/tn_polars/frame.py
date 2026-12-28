@@ -1,7 +1,9 @@
 import hashlib
 import io
 import json
+import shutil
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import polars as pl
 
@@ -11,6 +13,25 @@ from .release import Decision, PolicyDenied, ReleaseArtifact, require_no_pending
 from .sealing import CIPHER_NAME
 from .support import Support, expression_kind
 from uuid import uuid4
+
+
+def _publish_pair(path, payload, manifest):
+    target = path.with_name(path.name + ".gov.json")
+    staged = payload.with_name("manifest.json")
+    previous = payload.with_name("previous.json")
+    staged.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    if target.exists():
+        shutil.copy2(target, previous)
+    staged.replace(target)
+    try:
+        payload.replace(path)
+    except BaseException:
+        if previous.exists():
+            previous.replace(target)
+        else:
+            target.unlink(missing_ok=True)
+        raise
+    return ReleaseArtifact(path=path, manifest_path=target)
 
 
 class GovernedLazyFrame:
@@ -261,17 +282,27 @@ class GovernedLazyFrame:
             materialized = self.frame.collect()
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        if cipher is not None:
-            buffer = io.BytesIO()
-            materialized.write_parquet(buffer)
-            path.write_bytes(cipher.seal(buffer.getvalue(), seal_marker))
-        else:
-            materialized.write_parquet(path)
-        manifest_path = Path(str(path) + ".gov.json")
-        manifest = {
+        with TemporaryDirectory(prefix=".tn-", dir=path.parent) as directory:
+            payload = Path(directory) / "payload.parquet"
+            if cipher is not None:
+                buffer = io.BytesIO()
+                materialized.write_parquet(buffer)
+                payload.write_bytes(cipher.seal(buffer.getvalue(), seal_marker))
+            else:
+                materialized.write_parquet(payload)
+            with payload.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            manifest = self._release_manifest(path, digest, decision, label_map)
+            if cipher is not None:
+                manifest["sealed"] = {"cipher": CIPHER_NAME, "marker": seal_marker}
+            manifest.update(extra or {})
+            return _publish_pair(path, payload, manifest)
+
+    def _release_manifest(self, path, digest, decision, label_map):
+        return {
             "schema": "tn.polars-release.v1",
             "file": path.name,
-            "file_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "file_sha256": digest,
             "policy_ref": self.policy.policy_ref,
             "compiled_policy_sha256": policy_sha256(self.policy),
             "tn_governance": self.tn_governance,
@@ -285,11 +316,6 @@ class GovernedLazyFrame:
             "covered_columns": self.covered_columns(),
             "sensitivity_label": sensitivity_block(self.covered_columns(), label_map),
         }
-        if cipher is not None:
-            manifest["sealed"] = {"cipher": CIPHER_NAME, "marker": seal_marker}
-        manifest.update(extra or {})
-        manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-        return ReleaseArtifact(path=path, manifest_path=manifest_path)
 
 
 class GovernedGroupBy:

@@ -25,31 +25,67 @@ pub(super) fn apply_section_selection(
     call: StoredCall,
     selected_sections: BTreeSet<String>,
 ) -> Result<ActionOutcome, TnLlamaError> {
-    let governance_hash = called_governance_hash(&call);
-    let route = core
-        .governed
-        .route
-        .as_ref()
-        .expect("route admitted with governance");
-    // The key was paired with these groups when the call was validated; an opening
-    // failure here keeps its own code.
-    let data = match core
-        .governed
-        .input
-        .open(route, &selected_sections, &governance_hash)
-    {
-        Ok(data) => data,
-        Err(error) => return Err(terminalize(core, error, FailedSink::None)),
-    };
+    let data = open_sections(core, &call, &selected_sections)
+        .map_err(|error| terminalize(core, error, FailedSink::None))?;
     let opened_sections = data
         .groups()
         .iter()
         .map(|(name, fields)| (name.clone(), Value::Object(fields.clone())))
         .collect();
     core.governed.data = Some(data);
+    audit_selection(core, phase, call.origin)?;
+    let task_id = core.outstanding.as_ref().and_then(|turn| turn.task_id);
+    let slot_id = core.outstanding.as_ref().and_then(|turn| turn.slot_id);
+    let trace_row_hash = core.row_hash.clone();
+    consume_outstanding(core);
+    core.selected_sections = selected_sections;
+    core.opened_sections = opened_sections;
+    let runtime_selected = call.origin == CallOrigin::Runtime;
+    core.selection_call = Some(call);
+    core.state = State::GovernedAction;
+    push_client_trace(
+        core,
+        if runtime_selected {
+            "sections_selected_runtime"
+        } else {
+            "sections_selected"
+        },
+        State::GovernedAction,
+        task_id,
+        slot_id,
+        Some(trace_row_hash),
+        None,
+        None,
+    );
+    Ok(ActionOutcome::Continue)
+}
+
+fn open_sections(
+    core: &SessionCore,
+    call: &StoredCall,
+    groups: &BTreeSet<String>,
+) -> Result<tn_core::governed::DataObject, TnLlamaError> {
+    let route = admitted_route(core)?;
+    core.governed.policy.open(
+        core.governed_request(),
+        route,
+        groups,
+        field_use_enabled(core),
+        &core.report_contract,
+    )?;
+    core.governed
+        .input
+        .open(route, groups, &called_governance_hash(call))
+}
+
+fn audit_selection(
+    core: &mut SessionCore,
+    phase: Option<Phase>,
+    origin: CallOrigin,
+) -> Result<(), TnLlamaError> {
     if append_audit(
         core,
-        if call.origin == CallOrigin::Runtime {
+        if origin == CallOrigin::Runtime {
             "sections_selected_runtime"
         } else {
             "sections_selected"
@@ -77,31 +113,9 @@ pub(super) fn apply_section_selection(
             FailedSink::Audit,
         ));
     }
-    let task_id = core.outstanding.as_ref().and_then(|turn| turn.task_id);
-    let slot_id = core.outstanding.as_ref().and_then(|turn| turn.slot_id);
-    let trace_row_hash = core.row_hash.clone();
-    consume_outstanding(core);
-    core.selected_sections = selected_sections;
-    core.opened_sections = opened_sections;
-    let runtime_selected = call.origin == CallOrigin::Runtime;
-    core.selection_call = Some(call);
-    core.state = State::GovernedAction;
-    push_client_trace(
-        core,
-        if runtime_selected {
-            "sections_selected_runtime"
-        } else {
-            "sections_selected"
-        },
-        State::GovernedAction,
-        task_id,
-        slot_id,
-        Some(trace_row_hash),
-        None,
-        None,
-    );
-    Ok(ActionOutcome::Continue)
+    Ok(())
 }
+
 /// The configured sections the request object holds or carries, before admission.
 pub(super) fn offered_sections(core: &SessionCore) -> Result<BTreeSet<String>, TnLlamaError> {
     let held = core.governed_request().object.held_groups();
@@ -249,10 +263,20 @@ pub(super) fn validate_decrypt_arguments(
     if hashes.len() != count {
         return Err(decrypt_keys_error());
     }
+    selected_groups(core, supplied, &direct_key, &offers, hashes)
+}
+
+fn selected_groups(
+    core: &SessionCore,
+    supplied: &str,
+    direct_key: &str,
+    offers: &BTreeMap<String, crate::model_protocol::DecryptOffer>,
+    hashes: BTreeSet<&str>,
+) -> Result<BTreeSet<String>, TnLlamaError> {
     if source_use_for(core) == Some(crate::model_protocol::INSPECT_RECORD_CONTRACT) {
         let full_record = offers
             .values()
-            .filter(|offer| offer.governance_hash.as_deref().unwrap_or(&direct_key) == supplied)
+            .filter(|offer| offer.governance_hash.as_deref().unwrap_or(direct_key) == supplied)
             .flat_map(|offer| offer.hashes.values().map(String::as_str))
             .collect::<BTreeSet<_>>();
         if full_record != hashes {
@@ -266,7 +290,7 @@ pub(super) fn validate_decrypt_arguments(
             offers
                 .iter()
                 .find(|(_, offer)| {
-                    offer.governance_hash.as_deref().unwrap_or(&direct_key) == supplied
+                    offer.governance_hash.as_deref().unwrap_or(direct_key) == supplied
                         && offer.hashes.values().any(|token| token == hash)
                 })
                 .map(|(section, _)| section.clone())
@@ -274,6 +298,7 @@ pub(super) fn validate_decrypt_arguments(
         })
         .collect()
 }
+
 /// Encryption opens a whole group. The model receives only the fields it asked for.
 pub(super) fn retain_presented_fields(core: &mut SessionCore, arguments: &Value) {
     let presented = arguments["data_hashes"]

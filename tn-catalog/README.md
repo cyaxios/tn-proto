@@ -20,6 +20,8 @@ catalog = UnityCatalog(
 
 The authority comes from trusted deployment settings. Use HTTPS for remote Unity servers. The signed files must be readable on the client under the configured root. Unity holds the index and volume locations. Business rows remain in the source store.
 
+The adapter checks the signed edition and policy revision against their expected IDs before opening either metadata group. The embedded rules match the requested use against the edition and require verification of the named source. Only then does the adapter call `read_sealed_object`. It verifies the returned object's signature and binding before passing it to the table adapter.
+
 ## DuckDB queries
 
 ```python

@@ -53,6 +53,10 @@ reader = NativeOutputReader(
 
 The model receives the signed input, the public instruction, the intended use and the destination through `/v1/tn/chat/completions`. The server signs the request digest inside its encrypted report. The client checks the signature, source links, policies, expected use, destination and configured tool evidence. It checks the digest against this request before returning the report text. A missing or mismatched digest fails verification.
 
+The server evaluates the signed destination limits before the first model turn. Before opening business data, it matches the selected sections against the deployment's rules. The server enforces any required tools, attribution and source propagation. The client checks which response field may receive `report_html`. Both use the shared Rust evaluator locally.
+
+For native HTTP submissions, use HTTPS outside loopback. The native client defaults to a 600 second socket timeout and a 512 MiB response limit. Set `timeout` and `max_response_bytes` on `GovernedLlamaClient` to adjust them.
+
 ## Signed results
 
 The SDK returns ordinary text. To continue governed processing, keep the admitted TN object from the same call.

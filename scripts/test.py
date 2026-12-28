@@ -18,12 +18,25 @@ def rust_tests():
 
 def python_tests():
     run("uv", "pip", "install", "--python", PYTHON, "pytest>=8.4,<9", "joserfc==1.8.0",
-        "openai>=2.46,<3", "httpx>=0.28,<1",
+        "openai>=2.46,<3", "httpx>=0.28,<1", ROOT / "tn-catalog",
+        ROOT / "tn-duckdb", str(ROOT / "tn-polars") + "[test]",
         "-c", ROOT / "requirements-win-x64.txt")
+    installed_suites()
+
+
+def installed_suites():
+    guide = PROTO / "python/examples/polars_guide"
+    duckdb = ROOT / "tn-duckdb"
     for layout, cache in (("inline", "off"), ("split", "on")):
         env = dict(os.environ, TN_GOVERNANCE_LAYOUT=layout, TN_GOVERNANCE_CACHE=cache)
+        paths = [str(duckdb / "examples"), str(guide)]
+        if env.get("PYTHONPATH"):
+            paths.append(env["PYTHONPATH"])
+        env["PYTHONPATH"] = os.pathsep.join(paths)
         run(PYTHON, "-B", "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider",
-            PROTO / "python/tests", LLAMA / "tests", cwd=OUT, env=env)
+            PROTO / "python/tests", LLAMA / "tests", duckdb / "tests", guide, cwd=OUT, env=env)
+    run(PYTHON, "-B", "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider",
+        "--import-mode=importlib", ROOT / "tn-polars/tests", cwd=OUT)
 
 
 def main():

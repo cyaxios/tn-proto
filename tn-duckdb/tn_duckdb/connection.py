@@ -6,6 +6,7 @@ import duckdb
 from tn import governed as g
 
 from .engine import calculate, datasets, statement
+from .opa import authorize, load_rules
 from .policy import Rule, require
 
 
@@ -13,6 +14,7 @@ from .policy import Rule, require
 class _Source:
     data: g.DataObject
     rule: Rule
+    use: g.UseContext
 
 
 @dataclass(frozen=True)
@@ -43,7 +45,7 @@ def _receive(session, wire, selection, accept):
     data = session.receive(wire, use=use, selection=selection, groups=["input"], decide=check)
     require(data.dataset_bindings == [selection.binding], "unexpected catalog bindings")
     require(not data.governance.sources, "expected original signed table")
-    return _Source(data, Rule.read(data.policies[0]))
+    return _Source(data, Rule.read(data.policies[0]), use)
 
 
 def _ordered(sources):
@@ -57,19 +59,6 @@ def _ordered(sources):
         require(other.metric == rule.metric and other.purpose == rule.purpose
                 and other.decimals == rule.decimals, "conflicting signed rules")
     return tuple(lookup[name] for name in rule.metric.tables)
-
-
-def _threshold(sources, audience):
-    require(audience in ("internal", "public"), "unknown audience")
-    limits = []
-    for source in sources:
-        allowed = source.data.governance.allowed_destinations()
-        require(allowed is None or audience in allowed, "destination excluded by source")
-        if audience == "public":
-            limit = source.rule.public_minimum
-            require(limit is not None, "internal table cannot contribute to a public report")
-            limits.append(limit)
-    return max(limits, default=None)
 
 
 def _report(sources, audience, minimum, executed, rows):
@@ -104,6 +93,7 @@ class Connection:
         self._catalog = catalog
         self._use = g.UseContext("duckdb", purpose, "compute") if catalog is not None else None
         require(callable(accept) and callable(release), "admission and release decisions are required")
+        self._evaluator = load_rules()
         self._session = session
         self._tables = tuple(tables) if tables is not None else ()
         self._audience = audience
@@ -119,7 +109,7 @@ class Connection:
         sources = _ordered([_receive(self._session, wire, selection, self._accept)
                             for wire, selection in tables])
         audience = self._audience
-        minimum = _threshold(sources, audience)
+        minimum = authorize(self._evaluator, sources, audience)
         executed, rows = calculate(query, sources, minimum)
         fields = _report(sources, audience, minimum, executed, rows)
         first, *others = sources

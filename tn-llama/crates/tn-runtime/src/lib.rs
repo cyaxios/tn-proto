@@ -16,6 +16,7 @@ mod model_protocol;
 mod output_tn;
 mod reference_runs;
 mod report_html;
+mod report_policy;
 mod runnable_manifest;
 mod runtime;
 mod sensitive_trace;

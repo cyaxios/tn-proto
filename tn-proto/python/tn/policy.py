@@ -62,6 +62,19 @@ class OpaEvaluator:
             tuple(result["actions"]),
         )
 
+    def require(self, request: dict, *, actions: Sequence[dict] = ()) -> None:
+        """Verify permission and the exact ordered operations this adapter will perform."""
+        decision = self.decide(request)
+        if decision.allow is not True:
+            raise PolicyDenied("Operation refused by policy")
+        try:
+            expected = json.dumps(actions, sort_keys=True, allow_nan=False)
+            actual = json.dumps(decision.actions, sort_keys=True, allow_nan=False)
+        except (ValueError, TypeError, RecursionError) as exc:
+            raise PolicyDenied("Invalid required actions") from exc
+        if actual != expected:
+            raise PolicyDenied("Missing or unsupported required actions")
+
 
 @dataclass(frozen=True)
 class PolicyGate:
@@ -78,7 +91,7 @@ class PolicyGate:
         required = tuple({"action": name} for name in actions)
         for policy in policies:
             try:
-                decision = self.evaluator.decide({
+                self.evaluator.require({
                     "policy": policy.policy_ref,
                     "authority": policy.governed_by,
                     "revision": policy.revision_id,
@@ -87,8 +100,6 @@ class PolicyGate:
                     "destination": self.destination,
                     "operation": operation,
                     "columns": columns,
-                })
+                }, actions=required)
             except PolicyDenied as exc:
                 raise UseDenied(f"Cannot evaluate {operation}") from exc
-            if decision.allow is not True or decision.actions != required:
-                raise UseDenied(f"Missing grant or unsupported actions for {operation}")

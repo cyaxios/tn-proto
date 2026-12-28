@@ -610,3 +610,59 @@ def test_text_and_nested_results_keep_both_editions_of_the_same_symbol(workflow)
     assert result.dataset_bindings == expected
     assert [p.revision_id for p in result.policies] == [entry[0].id for entry in entries]
     assert not result.hidden_groups and not publication.carried
+
+
+@pytest.mark.parametrize("fault", ["denied", "extra", "different_target", "unavailable"])
+def test_projection_failure_prevents_plaintext_response(workflow, monkeypatch, fault):
+    config, calls, _ = _openai_exchange(workflow, monkeypatch)
+    import openai
+    from tn.policy import Decision, OpaEvaluator, PolicyDenied
+    from tn_llama_client import _openai_transport
+    from tn_llama_client.openai import OpenAI
+
+    def refuse(self, request):
+        if fault == "unavailable":
+            raise PolicyDenied("No decision")
+        target = "text" if fault == "different_target" else "output_text"
+        actions = [{"action": "verify_request_digest"},
+                   {"action": "project", "source": "report_html", "target": target}]
+        if fault == "extra":
+            actions.append({"action": "store"})
+        return Decision(fault != "denied", "projection", "test", tuple(actions))
+
+    monkeypatch.setattr(OpaEvaluator, "decide", refuse)
+    monkeypatch.setattr(_openai_transport, "_result", lambda *args: pytest.fail("Plaintext escaped"))
+    with OpenAI(**config) as client, pytest.raises(openai.PermissionDeniedError) as error:
+        client.responses.create(model="local", input="Explain the total.")
+    assert error.value.code == "tn_admission_denied"
+    assert "The total is 100." not in str(error.value)
+    assert len(calls) == 1
+
+
+def test_only_projection_metadata_enters_rego(workflow, monkeypatch):
+    config, _, _ = _openai_exchange(workflow, monkeypatch, with_tool=True)
+    import json
+    from tn.policy import OpaEvaluator
+    from tn_llama_client.openai import OpenAI
+
+    requests = []
+    original = OpaEvaluator.decide
+
+    def capture(self, request):
+        requests.append((self, request))
+        return original(self, request)
+
+    monkeypatch.setattr(OpaEvaluator, "decide", capture)
+    with OpenAI(**config) as client:
+        assert client.responses.create(model="local", input="Explain the total.").output_text == "The total is 100."
+    (rules, request), = requests
+    assert request["contracts"] and request["destination"] == "reports"
+    assert "The total is 100." not in json.dumps(request)
+    assert "Explain the total." not in json.dumps(request)
+    limited = request["contracts"][0] | {"destinations": ["internal"]}
+    for change in [
+        {"destination": "logs"}, {"endpoint": "embeddings"}, {"contracts": []},
+        {"contracts": [*request["contracts"], limited]}, {"expected_writer": "wrong"},
+        {"use": request["use"] | {"purpose": "other"}},
+    ]:
+        assert original(rules, request | change).allow is False

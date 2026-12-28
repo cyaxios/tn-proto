@@ -9,7 +9,7 @@ import pytest
 from tn import governed as g
 
 from tn_polars.builder import GovernedPolars
-from tn_polars import CompiledPolicy, Decision, PolicyDenied
+from tn_polars import CompiledPolicy, Decision, PolicyDenied, governed_handoff
 from tn_polars.build import build_opa_wasm
 from tn_polars.opa import OpaWasmEvaluator
 
@@ -135,6 +135,16 @@ def test_native_load_requires_a_complete_use_before_loading_any_frame():
                                     policies={}, decide=lambda _: True)
 
 
+def test_handoff_cannot_bypass_native_release(setup, tmp_path):
+    item = setup.make("bound", {"symbol": ["A"]}, real=True, operations=OPERATIONS)
+    frame = setup.load(item)
+    frame.tn_governance["policy"] = frame.policy.policy_ref
+    target = tmp_path / "unsigned.parquet"
+    with pytest.raises(PolicyDenied, match="release_tn"):
+        governed_handoff(frame, target, audience="internal")
+    assert not target.exists()
+
+
 def test_real_opa_release_cannot_add_unassigned_group(setup):
     item = setup.make("assigned", {"symbol": ["A"]}, real=True, operations=OPERATIONS)
     frame = setup.load(item)
@@ -230,12 +240,12 @@ def test_either_contributing_evaluator_can_refuse_join_or_release(setup, side, o
     right = setup.make("right", {"symbol": ["A"], "quantity": [2]})
     frames = setup.load(left), setup.load(right)
     if operation == "join":
-        getattr(locals()[side], "evaluator").refuse.add(operation)
+        locals()[side].evaluator.refuse.add(operation)
         with pytest.raises(PolicyDenied, match="refused join"):
             frames[0].join(frames[1], on="symbol")
     else:
         joined = frames[0].join(frames[1], on="symbol")
-        getattr(locals()[side], "evaluator").refuse.add(operation)
+        locals()[side].evaluator.refuse.add(operation)
         with pytest.raises(PolicyDenied, match="refused release"):
             joined.release_tn(to="internal", decide=lambda _: True, **{"use": setup.use})
     assert len(frames[0].tn_object.policies) == 1

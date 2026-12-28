@@ -36,28 +36,30 @@ pub(super) fn accept_action(
         );
     }
 
-    if !required.contains(&call.name) {
-        return Err(terminalize(
-            core,
-            session_error(
-                "tn_action_not_allowed",
-                "model action is not allowed by the selected-section contract",
-            ),
-            FailedSink::None,
-        ));
-    }
-    if executed.contains(&call.name) {
-        return Err(terminalize(
-            core,
-            session_error(
-                "tn_tool_already_executed",
-                "configured governed tool cannot execute twice in one session",
-            ),
-            FailedSink::None,
-        ));
-    }
+    validate_tool(&call.name, &required, &executed)
+        .map_err(|error| terminalize(core, error, FailedSink::None))?;
     accept_native_tool(core, phase, call, task_id, slot_id)
 }
+fn validate_tool(
+    name: &str,
+    required: &BTreeSet<String>,
+    executed: &BTreeSet<String>,
+) -> Result<(), TnLlamaError> {
+    if !required.contains(name) {
+        return Err(session_error(
+            "tn_action_not_allowed",
+            "model action is not allowed by the selected-section contract",
+        ));
+    }
+    if executed.contains(name) {
+        return Err(session_error(
+            "tn_tool_already_executed",
+            "configured governed tool cannot execute twice in one session",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn available_action_tools(core: &SessionCore) -> Result<Vec<Value>, TnLlamaError> {
     let executed = core
         .governed_tool_exchanges
@@ -205,6 +207,10 @@ pub(super) fn admit_governance(core: &mut SessionCore) -> Result<(), TnLlamaErro
     });
     let (view, governance, route) =
         result.map_err(|error| terminalize(core, error, FailedSink::None))?;
+    core.governed
+        .policy
+        .admit(core.governed_request(), &route)
+        .map_err(|error| terminalize(core, error, FailedSink::None))?;
     core.governed.view = Some(view);
     core.governed.route = Some(route);
     let mut facts = governance_identity_facts(core);
@@ -216,6 +222,23 @@ pub(super) fn admit_governance(core: &mut SessionCore) -> Result<(), TnLlamaErro
     core.governance = Some(governance);
     // Resolve authenticated dependencies before any model permit can be issued.
     model_governance(core).map_err(|error| terminalize(core, error, FailedSink::None))?;
+    audit_admission(core, facts)?;
+    let row_hash = core.row_hash.clone();
+    push_client_trace(
+        core,
+        "governance_opened",
+        State::SectionSelection,
+        None,
+        None,
+        Some(row_hash),
+        None,
+        None,
+    );
+    core.state = State::SectionSelection;
+    Ok(())
+}
+
+fn audit_admission(core: &mut SessionCore, facts: AuditFacts) -> Result<(), TnLlamaError> {
     if append_audit(
         core,
         "governance_opened_and_verified",
@@ -239,20 +262,9 @@ pub(super) fn admit_governance(core: &mut SessionCore) -> Result<(), TnLlamaErro
             FailedSink::Audit,
         ));
     }
-    let row_hash = core.row_hash.clone();
-    push_client_trace(
-        core,
-        "governance_opened",
-        State::SectionSelection,
-        None,
-        None,
-        Some(row_hash),
-        None,
-        None,
-    );
-    core.state = State::SectionSelection;
     Ok(())
 }
+
 pub(super) fn model_governance(
     core: &mut SessionCore,
 ) -> Result<BTreeMap<String, Value>, TnLlamaError> {
@@ -322,43 +334,7 @@ pub(super) fn accept_native_tool(
     task_id: Option<i64>,
     slot_id: Option<i32>,
 ) -> Result<ActionOutcome, TnLlamaError> {
-    if core
-        .selection_call
-        .iter()
-        .chain(
-            core.governed_tool_exchanges
-                .iter()
-                .map(|exchange| &exchange.call),
-        )
-        .any(|previous| previous.id == call.id)
-    {
-        return Err(terminalize(
-            core,
-            session_error(
-                "tn_tool_call_replayed",
-                "native tool call identity was already used",
-            ),
-            FailedSink::None,
-        ));
-    }
-    let state = &core.governed;
-    let context = crate::tools::NativeToolContext {
-        run_id: &core.run_id,
-        data: state.data.as_ref().expect("selected data"),
-        request: core.governed_request(),
-        source: state.view.as_ref().expect("accepted governance"),
-        input: &state.input,
-        selected_sections: &core.selected_sections,
-        action: &core.report_contract.operation,
-    };
-    let result = core.tool_dispatcher.execute_native(
-        &RegisteredCall {
-            id: call.id.clone(),
-            name: call.name.clone(),
-            arguments: call.arguments.as_bytes().to_vec(),
-        },
-        &context,
-    );
+    let result = execute_tool(core, &call);
     let receipt = result.map_err(|error| terminalize(core, error, FailedSink::None))?;
     audit_object_register(core, &receipt.publication, phase, task_id, slot_id)?;
     let receipt_json = tn_core::canonical::canonical_bytes(&receipt.receipt)
@@ -374,8 +350,81 @@ pub(super) fn accept_native_tool(
                 FailedSink::None,
             )
         })?;
+    audit_tool(core, phase, call.origin, task_id, slot_id, &receipt_json)?;
+    let object_id = receipt.publication.object.id().to_owned();
+    for event in if call.origin == CallOrigin::Runtime {
+        ["tool_executed_runtime", "receipt_inserted"]
+    } else {
+        ["tool_executed", "receipt_inserted"]
+    } {
+        push_client_trace(
+            core,
+            event,
+            State::GovernedAction,
+            task_id,
+            slot_id,
+            Some(object_id.clone()),
+            Some(call.name.clone()),
+            Some(object_id.clone()),
+        );
+    }
+    core.governed.tools.push(receipt.publication);
+    core.governed_tool_exchanges.push(StoredToolExchange {
+        call,
+        result: receipt_json,
+    });
+    consume_outstanding(core);
+    Ok(ActionOutcome::Continue)
+}
+fn execute_tool(
+    core: &SessionCore,
+    call: &StoredCall,
+) -> Result<crate::tools::NativeToolReceipt, TnLlamaError> {
+    if core
+        .selection_call
+        .iter()
+        .chain(
+            core.governed_tool_exchanges
+                .iter()
+                .map(|exchange| &exchange.call),
+        )
+        .any(|previous| previous.id == call.id)
+    {
+        return Err(session_error(
+            "tn_tool_call_replayed",
+            "native tool call identity was already used",
+        ));
+    }
+    let state = &core.governed;
+    let context = crate::tools::NativeToolContext {
+        run_id: &core.run_id,
+        data: state.data.as_ref().expect("selected data"),
+        request: core.governed_request(),
+        source: state.view.as_ref().expect("accepted governance"),
+        input: &state.input,
+        selected_sections: &core.selected_sections,
+        action: &core.report_contract.operation,
+    };
+    core.tool_dispatcher.execute_native(
+        &RegisteredCall {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            arguments: call.arguments.as_bytes().to_vec(),
+        },
+        &context,
+    )
+}
+
+fn audit_tool(
+    core: &mut SessionCore,
+    phase: Option<Phase>,
+    origin: CallOrigin,
+    task_id: Option<i64>,
+    slot_id: Option<i32>,
+    receipt_json: &str,
+) -> Result<(), TnLlamaError> {
     let receipt_digest = model_request_digest(receipt_json.as_bytes());
-    for kind in if call.origin == CallOrigin::Runtime {
+    for kind in if origin == CallOrigin::Runtime {
         [
             "governed_tool_executed_runtime",
             "tool_result_accepted_runtime",
@@ -411,31 +460,9 @@ pub(super) fn accept_native_tool(
             ));
         }
     }
-    let object_id = receipt.publication.object.id().to_owned();
-    for event in if call.origin == CallOrigin::Runtime {
-        ["tool_executed_runtime", "receipt_inserted"]
-    } else {
-        ["tool_executed", "receipt_inserted"]
-    } {
-        push_client_trace(
-            core,
-            event,
-            State::GovernedAction,
-            task_id,
-            slot_id,
-            Some(object_id.clone()),
-            Some(call.name.clone()),
-            Some(object_id.clone()),
-        );
-    }
-    core.governed.tools.push(receipt.publication);
-    core.governed_tool_exchanges.push(StoredToolExchange {
-        call,
-        result: receipt_json,
-    });
-    consume_outstanding(core);
-    Ok(ActionOutcome::Continue)
+    Ok(())
 }
+
 pub(super) fn stored_call(call: &StoredCall) -> AcceptedCall<'_> {
     AcceptedCall {
         runtime: call.origin == CallOrigin::Runtime,

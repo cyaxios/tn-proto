@@ -25,6 +25,8 @@ The example publisher added this rule to the Quickstart data. DuckDB counts sale
 
 The public query adds `HAVING count(quantity * price) >= 2`. Both reports sort tied totals by product. The signed rule also supplies a source credit and tells the adapter to return fixed-scale decimal strings with half-even rounding. The internal report carries both products. The public report contains no pencil row.
 
+For a join, TN evaluates the signed rule on each table, including tables used only to select rows. The shared Rust evaluator returns the required key checks, group minimum, rounding scale and credit. The adapter checks these parameters against the signed terms before giving DuckDB any rows. A single public report must satisfy the largest minimum across its inputs.
+
 ## Application code
 
 [duckdb_queries.py](examples/duckdb_queries.py) contains the SQL. The application [configures Unity Catalog](../tn-catalog/README.md) once and supplies its admission and publication decisions.

@@ -1,14 +1,15 @@
 """HTTP clients for governed tn-llama requests and recipient admission."""
 
 import json
+import math
 import re
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     import tn
@@ -119,6 +120,8 @@ class NativeOutputReader:
             from tn.governed import GovernanceView
             if not isinstance(expected_source_view, GovernanceView) or expected_source_view.object.id != self.expected_source.id:
                 raise ValueError("carried-policy recipient requires the verified view of its exact model input")
+        elif not callable(resolve_ancestor):
+            raise ValueError("A catalog-bound report requires an ancestor resolver")
         self.source_binding = None
         if source_edition_id is not None:
             if not carried_policy or expected_source_view is None:
@@ -417,14 +420,33 @@ class NativeOutputReader:
         )
 
 
+def _model_url(base_url: str) -> str:
+    url = urlsplit(base_url)
+    if (not url.hostname or url.username is not None or url.query or url.fragment
+            or url.scheme not in {"http", "https"} or "\\" in base_url):
+        raise ValueError("Expected the configured model server URL")
+    if url.scheme == "http" and url.hostname not in {"localhost", "127.0.0.1", "::1"}:
+        raise ValueError("Use HTTPS for a remote TN-Llama server")
+    return base_url.rstrip("/")
+
+
 class GovernedLlamaClient:
     def __init__(
         self,
         base_url: str,
         api_key: str,
         transcript: HttpTranscript,
+        *,
+        timeout: float = 600.0,
+        max_response_bytes: int = 512 * 1024 * 1024,
     ) -> None:
-        self.base_url = base_url.rstrip("/")
+        self.base_url = _model_url(base_url)
+        if type(timeout) not in (float, int) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Expected a positive finite timeout")
+        if type(max_response_bytes) is not int or max_response_bytes < 1:
+            raise ValueError("Expected a positive response size limit")
+        self.timeout = timeout
+        self.max_response_bytes = max_response_bytes
         self.api_key = api_key
         self.transcript = transcript
 
@@ -451,30 +473,7 @@ class GovernedLlamaClient:
             method="POST",
         )
         self.transcript.log_request("llama", request, body)
-        started = time.perf_counter()
-        try:
-            with _OPENER.open(request) as response:
-                response_body = response.read()
-                _HTTP_CLOCK[0] += time.perf_counter() - started
-                self.transcript.log_response(
-                    "llama",
-                    request.full_url,
-                    response,
-                    response_body,
-                    method=request.get_method(),
-                )
-        except urllib.error.HTTPError as error:
-            response_body = error.read()
-            self.transcript.log_response(
-                "llama",
-                request.full_url,
-                error,
-                response_body,
-                method=request.get_method(),
-            )
-            raise GovernedRequestDenied(
-                error.code, _denial_code(response_body), response_body
-            ) from error
+        response_body = self._exchange(request)
         self.transcript.log_state(
             "encrypted_release_received", response_bytes=len(response_body)
         )
@@ -486,6 +485,25 @@ class GovernedLlamaClient:
             output_object_id=release.output_object_id,
         )
         return release
+
+    def _exchange(self, request: urllib.request.Request) -> bytes:
+        started = time.perf_counter()
+        try:
+            with _OPENER.open(request, timeout=self.timeout) as response:
+                body = self._read_response(request, response)
+                _HTTP_CLOCK[0] += time.perf_counter() - started
+                return body
+        except urllib.error.HTTPError as error:
+            with error:
+                body = self._read_response(request, error)
+            raise GovernedRequestDenied(error.code, _denial_code(body), body) from error
+
+    def _read_response(self, request, response) -> bytes:
+        body = response.read(self.max_response_bytes + 1)
+        if len(body) > self.max_response_bytes:
+            raise ValueError("TN-Llama response exceeds the configured limit")
+        self.transcript.log_response("llama", request.full_url, response, body, method=request.get_method())
+        return body
 
 
 def _denial_code(body: bytes) -> str:

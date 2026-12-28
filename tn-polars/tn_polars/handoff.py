@@ -1,12 +1,4 @@
-"""Policy-directed egress boundary.
-
-``governed_handoff`` evaluates the compiled policy like ``release`` does,
-then follows the ``on_violation_or_error`` directive from the tn.agents
-policy instead of always blocking. The warn-and-allow directive fires the
-compliance webhook with the full lineage graph, attaches a restricted-data
-marker to the release manifest, and emits the envelope; nothing is silently
-dropped and nothing hard-blocks the pipeline.
-"""
+"""Policy-directed release of standalone Polars frames."""
 import base64
 import hashlib
 import json
@@ -15,6 +7,7 @@ from pathlib import Path
 
 from .release import PolicyDenied, require_no_pending_actions
 from .sealing import governance_marker
+from .webhook import post_verified
 
 WARNING_MARKER = "WARNING: RESTRICTED DATA"
 WARN_DIRECTIVE = "log_to_compliance_webhook_and_allow"
@@ -31,18 +24,15 @@ class HandoffResult:
 def governed_handoff(frame, path, *, audience, directive=None, ledger=None,
                      webhook=None, cipher=None):
     """Release ``frame`` for ``audience``, honoring the violation directive."""
-    if frame.tn_governance.get("policy") != frame.policy.policy_ref:
-        raise PolicyDenied("TN governance body and compiled policy reference differ")
-    marker = governance_marker(frame.policy.policy_ref, audience) if cipher else None
-    materialized = frame._support.frame.collect()
-    decision = frame.evaluator.decide(frame._policy_input(audience, materialized))
+    decision, materialized = frame._evaluate(audience)
     require_no_pending_actions(decision)
+    marker = governance_marker(frame.policy.policy_ref, audience) if cipher else None
     released = materialized.select(list(frame.sources))
     if decision.allow:
         artifact = frame._write_release(path, decision, cipher=cipher, seal_marker=marker, materialized=released)
         _log_release(ledger, audience, artifact, decision, warning=None)
         return HandoffResult(artifact, decision, None, None)
-    if directive != WARN_DIRECTIVE:
+    if directive != WARN_DIRECTIVE or frame.tn_governance.get("on_violation_or_error") != WARN_DIRECTIVE:
         raise PolicyDenied(decision.reason)
     reasons = decision.reason.split("; ")
     receipt = _notify_compliance(frame, path, audience, reasons, ledger, webhook)
@@ -67,13 +57,12 @@ def _notify_compliance(frame, path, audience, reasons, ledger, webhook):
         "row_selection_sources": sorted(frame.row_sources),
         "tn_governance": frame.tn_governance,
     }
-    receipt = webhook.post(payload) if webhook else None
+    receipt = post_verified(webhook, payload)
     if ledger is not None:
         ledger.log(
             "desk.compliance.violation", audience=audience, artifact=Path(path).name,
             violation_reasons="; ".join(reasons),
-            delivery=receipt["delivery"] if receipt else "none",
-            delivery_id=receipt["delivery_id"] if receipt else "")
+            delivery=receipt["delivery"], delivery_id=receipt["delivery_id"])
     return receipt
 
 
