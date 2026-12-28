@@ -54,8 +54,14 @@ def check_static_openssl(wheel):
     with TemporaryDirectory() as temp, zipfile.ZipFile(wheel) as archive:
         native, = (n for n in archive.namelist() if n.endswith(".so") and "_rust" in n)
         path = archive.extract(native, temp)
-        for line in command("otool", "-L", path).splitlines()[1:]:
-            if not line.strip().startswith(("/usr/lib/", "/System/Library/")):
+        own_id = command("otool", "-D", path).splitlines()[1:]
+        links = command("otool", "-L", path).splitlines()[1:]
+        for index, line in enumerate(links):
+            name = line.strip().split(" (compatibility version", 1)[0]
+            if (index == 0 and len(own_id) == 1 and own_id[0].strip() == name
+                    and name == "@rpath/" + native.replace("/", ".")):
+                continue
+            if not name.startswith(("/usr/lib/", "/System/Library/")):
                 raise ValueError(f"Unexpected shared dependency in {wheel.name} {line}")
 
 

@@ -112,11 +112,16 @@ class NativePackage(unittest.TestCase):
             path = Path(temp) / "cryptography.whl"
             with zipfile.ZipFile(path, "w") as wheel:
                 wheel.writestr("cryptography/hazmat/bindings/_rust.abi3.so", b"")
-            with patch.object(package_unix, "command", return_value="name\n /usr/lib/libSystem.dylib"):
-                package_unix.check_static_openssl(path)
-            with patch.object(package_unix, "command", return_value="name\n /usr/local/lib/libcrypto.dylib"):
-                with self.assertRaisesRegex(ValueError, "Unexpected shared dependency"):
+            own = "@rpath/cryptography.hazmat.bindings._rust.abi3.so"
+            system = " /usr/lib/libSystem.dylib"
+            library = f" {own} (compatibility version 0.0.0, current version 0.0.0)"
+            for identity, links in (("name", system), ("name\n" + own, library + "\n" + system)):
+                with patch.object(package_unix, "command", side_effect=[identity, "name\n" + links]):
                     package_unix.check_static_openssl(path)
+            for link in (library, " /usr/local/lib/libcrypto.dylib", " @rpath/libssl.dylib"):
+                with patch.object(package_unix, "command", side_effect=["name", "name\n" + link]):
+                    with self.assertRaises(ValueError):
+                        package_unix.check_static_openssl(path)
 
 
 if __name__ == "__main__":
