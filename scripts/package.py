@@ -73,7 +73,8 @@ def stage_examples(dest):
         shutil.copyfile(ROOT / name, dest / Path(name).name)
     for name in ("README.md", "_portfolio.py", "portfolio_reply.py", "portfolio_join.py",
                  "model_request.py", "portfolio_arithmetic.py", "eligible_balances.py",
-                 "balance_range.py", "model_chat.py", "governed_outbox.py", "governed_outbox.rego"):
+                 "balance_range.py", "model_chat.py", "governed_outbox.py", "governed_outbox.rego",
+                 "governed_outbox.wasm"):
         shutil.copyfile(ROOT / examples / name, dest / name)
     for name in git("ls-files", "--", (examples / "polars_guide").as_posix()).splitlines():
         target = dest / Path(name).relative_to(examples)

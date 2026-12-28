@@ -11,6 +11,7 @@ Run these files from this directory with the TN packages installed. Each run cre
 | Compare and format open balances | [python balance_range.py](balance_range.py) | The range carries the closed account’s policy because its status was tested. |
 | Sum eligible accounts | [python eligible_balances.py](eligible_balances.py) | Both tested accounts govern the total of 2400 cents. |
 | Filter, group and join signed tables | [Polars queries](polars_guide/README.md) | The same queries run on plain Polars and signed tables. |
+| Apply a signed sale and reconcile its stored credit | [SQLite settlement](#sqlite-settlement-with-open-policy-agent) | A retry returns the original signed receipt. |
 | Combine inputs from different writers | [python portfolio_join.py](portfolio_join.py) | The signed report references both source messages. |
 | Ask about a signed total | [OpenAI client](model_chat.py) | Chat Completions and Responses return verified text. |
 | Prepare a TN-Llama request offline | [python model_request.py](model_request.py) | The client prints the request digest without contacting a server. |
@@ -123,18 +124,34 @@ Receive all inputs to `derive` in the same session. Local edits keep the last si
 
 ## SQLite settlement with Open Policy Agent
 
-A retry should return the original receipt. The [settlement service](governed_outbox.py) needs the sale ID for that lookup. A new credit also requires storing the ID and amount as plaintext. The signed TN policy spells out both uses.
+A settlement worker receives a signed sale. A retry must return the same receipt without crediting the sale twice. Run `python governed_outbox.py` with the TN wheel installed. The [example](governed_outbox.py) ships with a compiled [Rego policy](governed_outbox.rego), so the worker needs no OPA executable or server.
 
-Run `python governed_outbox.py` with OPA 1.x on `PATH` or set `TN_OPA` to its executable. The service runs [local Rego rules](governed_outbox.rego) with `opa eval`. The rules receive the authenticated policy reference, application, purpose, destination, operation and column mapping. The request to OPA omits the actual sale ID and amount.
+```python
+with open_ledger(session, path, session.did, policy) as ledger:
+    receipt = ledger.apply(request)
+```
 
-| When | Required decision | Effect |
-| --- | --- | --- |
-| TN admits the sale | Lookup by `sale_id` | SQLite can check for a prior credit. A retry of the same signed sale returns the stored receipt. |
-| A new credit is due | Insert `sale_id` and map `amount` to `credited`, with `reconcile_credit` | The service reads the stored credit back and compares both fields before commit. A mismatch rolls back the entire transaction. |
+Pass the signed request as wire bytes or a TN snapshot. The example uses one local identity for both roles. In a service, pass the trusted writer's DID and the approved contract from your configuration. `open_ledger` is the application's setup function. It checks which sales to admit, maps `amount` to `credited` and specifies who may receive a receipt. Use a new, dedicated SQLite file. On restart, the adapter checks that its tables, field mapping and receipt destination still match the configuration.
 
-The Rego rule names the reviewed TN policy reference. Changing the contract requires reviewing the grants against the new terms. OPA evaluates the Rego rules, so editing the Markdown alone cannot grant access. Missing OPA, an undefined decision or an unsupported action stops the operation. The service configuration determines which database file represents the local settlement ledger.
+| When | What TN does |
+| --- | --- |
+| The service opens the ledger | Verifies the pinned Wasm digest and loads the named decision in the shared Rust runtime. |
+| A sale arrives | Verifies the signed contract and checks the lookup grant before SQLite sees the ID. |
+| A prior credit exists | Returns its signed receipt for the same source. A different signed request with that ID fails. |
+| A new credit is due | Checks the insert mapping and required action. Creates a linked receipt under the configured release rules and writes all three rows in one transaction. |
+| Before commit | Runs `verify_stored_fields` by reading back the signed request, mapped fields and queued receipt. A mismatch rolls back the transaction. |
 
-Run `python -m tn.review governed_outbox.py`. The two findings identify the plaintext lookup and insert. Check each against its Rego grant and the code that carries out the required action. The signed receipt has a separate destination and release decision.
+The `tn.sqlite.Outbox` adapter owns these statements. A separate call to Python's `sqlite3` bypasses the adapter. Review those calls and any headers, logs or prompts that contain plaintext.
+
+When delivery happens asynchronously, `ledger.pending()` yields receipt IDs and signed bytes. Deliver to the configured recipient and call `ledger.mark_sent(result_id)` after acknowledgement. Use the receipt ID to deduplicate retries.
+
+For a policy update, review the signed terms and the Rego grants together. Build on a machine with OPA 1.x on `PATH` or set `TN_OPA` to the executable.
+
+```sh
+python -m tn.opa_build governed_outbox.rego --entrypoint tn/settlement/decision
+```
+
+Approve the resulting `governed_outbox.wasm` and pin its printed SHA-256 in the deployment. Keep the pin independent of the received data. The worker refuses a mismatched module or an unsupported action.
 
 ## Model transport
 

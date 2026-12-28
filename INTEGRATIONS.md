@@ -23,107 +23,86 @@ At build time, map each signed instruction to code and a test. Include inputs th
 
 At runtime, TN authenticates the message. Check the writer, contracts, groups, use and source IDs during admission. For each plaintext handoff, check the actual purpose, destination, operation and fields. Open Policy Agent (OPA) can make that decision using rules you write in Rego. Your application performs the required actions. OPA cannot infer them from Markdown.
 
+## Using a TN adapter
+
+For a SQLite credit ledger, start with `governed_outbox.py`. The compiled rules ship with the example. Configure the trusted writer, contract, database path, field mapping and receipt recipient once. The worker passes the signed request directly to the ledger.
+
+```python
+with open_ledger(session, path, session.did, policy) as ledger:
+    receipt = ledger.apply(request)
+```
+
+The local exercise has one identity in both roles. For separate peers, supply the trusted sender's DID. The adapter checks the lookup before giving SQLite an ID. On a new sale it checks the insert and runs the required `verify_stored_fields` action before commit. A retry can return an existing receipt without inserting a second row.
+
+Polars and SQLite use the same Rust evaluator. Polars supplies the columns and row selection that shaped the result. SQLite supplies the mapped fields for each statement it owns. The evaluator reuses compiled modules, gives each decision fresh memory and refuses unsupported host functions. It never fetches a policy or runs an external process during evaluation.
+
 ## A rule for a local review screen
 
 Suppose the policy owner approves displaying the reconciled total on a local review screen. Bind that name to the actual screen in trusted configuration. A caller must never be able to substitute a different destination.
 
-For the exercise, work in a disposable copy of `tn-proto/python/examples/` or the installer's `example/` directory. Use Python 3.12 with TN installed and OPA 1.x on `PATH`. Add the helper functions to `eligible_balances.py` above `exchange`.
+For a custom adapter, use `tn.policy.PolicyGate`. The gate evaluates each contributing contract and requires the exact actions your adapter implements. This screen implements `reconcile` by comparing the approved total to the ledger. A missing contract, an unexpected action or a failed comparison must prevent display.
 
-Identify each approved contract by its authority, full reference and revision. The account policies share a content hash but have distinct references.
-
-```python
-import json
-
-
-def contract_ids(policies):
-    return sorted(
-        [[p.governed_by, p.policy_ref, p.revision_id] for p in policies],
-        key=json.dumps,
-    )
-```
-
-Configure `reviewed.json` from independently approved contracts. Keep it and the Rego rules under administrative control, outside the request handler. Never build the approved list from the incoming message.
-
-The exercise creates temporary identities. To prepare test data for each reviewer, put this setup block just after `expected` is defined inside `exchange`. It uses the contracts the reviewer issued before receiving the report.
-
-```python
-from pathlib import Path
-
-reviewed = {"reviewed": contract_ids(expected.values())}
-Path("reviewed.json").write_text(json.dumps(reviewed), encoding="utf-8")
-```
-
-Save `review.rego` beside `reviewed.json`. An added, missing or changed contract requires a fresh review.
+Work in a disposable copy of `tn-proto/python/examples/` or the installer's `example/` directory. Put the following rule in `review.rego`. The account policies share a content hash but have distinct references. Match each authority, full reference and revision against the approved configuration.
 
 ```rego
 package tn.review
 
 import rego.v1
 
-default decision := {"allow": false, "actions": []}
+default decision := {"allow": false, "reason": "unapproved display"}
 
-decision := {"allow": true, "actions": ["reconcile"]} if {
-    count(input.contracts) > 0
-    input.contracts == data.reviewed
-    input.object_type == "account.eligible_total"
+decision := {"allow": true, "reason": "local review", "actions": [{"action": "reconcile"}]} if {
+    [input.authority, input.policy, input.revision] in data.reviewed
     input.application == "accounts"
     input.purpose == "review"
     input.operation == "display"
     input.destination == "local-review-screen"
-    input.fields == {"value": "total_cents"}
+    input.columns == {"value": "total_cents"}
 }
 ```
 
-## Enforcing the decision
+Use Python 3.12 with TN installed. The build step requires OPA 1.x on `PATH` or its executable in `TN_OPA`.
 
-Run the adapter from the trusted rules directory. It sends OPA the policy identities and field mapping without the balance. A successful OPA process can return a denial, so inspect the decision before calling the screen.
-
-```python
-import subprocess
-
-
-def evaluate(request):
-    result = subprocess.run(
-        ["opa", "eval", "--stdin-input", "--strict-builtin-errors", "--fail",
-         "--format=values", "--data", "review.rego", "--data", "reviewed.json",
-         "data.tn.review.decision"],
-        input=json.dumps(request).encode(), capture_output=True, check=True, timeout=5,
-    )
-    decisions = json.loads(result.stdout)
-    if type(decisions) is not list or len(decisions) != 1:
-        raise ValueError("Expected one OPA decision")
-    return decisions[0]
+```sh
+python -m tn.opa_build review.rego --entrypoint tn/review/decision
 ```
 
-Pass the verified report, the independent ledger amount and the application's local display function to `display_total`. The adapter knows how to reconcile. It stops if OPA requires an action it cannot perform.
+Review the compiled `review.wasm` and keep its printed digest with the trusted deployment settings. The example below reads that approved pin from `REVIEW_WASM_SHA256`. Never derive the pin from a received module.
+
+## Enforcing the decision
+
+Add the following functions above `exchange` in `eligible_balances.py`. The local reviewer issues the account contracts before receiving the total. For production, supply the approved contracts from trusted configuration and verify the incoming source IDs and complete policy set during admission.
 
 ```python
-import tn
+import json
+import os
+from tn.policy import OpaEvaluator, PolicyGate
 
 
-def display_total(report: tn.DataObject, ledger_cents, show_total):
-    if report.has_unreleased_changes:
-        raise tn.UseDenied("Expected the signed total")
-    decision = evaluate({
-        "contracts": contract_ids(report.policies),
-        "object_type": report.object_type,
-        "application": "accounts",
-        "purpose": "review",
-        "operation": "display",
-        "destination": "local-review-screen",
-        "fields": {"value": "total_cents"},
-    })
-    if type(decision) is not dict or decision.get("allow") is not True:
-        raise tn.UseDenied("No grant for this display")
-    if set(decision) != {"allow", "actions"} or decision["actions"] != ["reconcile"]:
-        raise tn.UseDenied("Unexpected display requirements")
+def review_gate(approved):
+    identities = [[p.governed_by, p.policy_ref, p.revision_id] for p in approved]
+    evaluator = OpaEvaluator.from_file(
+        "review.wasm", sha256=os.environ["REVIEW_WASM_SHA256"],
+        entrypoint="tn/review/decision",
+        data=json.dumps({"reviewed": identities}).encode(),
+    )
+    use = tn.UseContext("accounts", "review", "reconcile")
+    return PolicyGate(evaluator, use, "local-review-screen")
+
+
+def display_total(gate, report: tn.DataObject, ledger_cents, show_total):
+    if report.object_type != TOTAL or report.has_unreleased_changes:
+        raise tn.UseDenied("Expected an unchanged signed total")
+    gate.require(report.policies, "display", {"value": "total_cents"}, actions=("reconcile",))
     total = report.get("value")
     if type(total) is not int or type(ledger_cents) is not int or total != ledger_cents:
         raise tn.UseDenied("Reconciliation failed")
     show_total(total_cents=total)
 ```
 
-The application calls `display_total(result, ledger_cents, show_total)` with its configured screen. Let errors stop the display. Printing the total on failure would disclose it through a different destination.
+Inside `exchange`, set `gate = review_gate(expected.values())` immediately after defining `expected`. Never construct the approved list from the incoming report.
+
+The application calls `display_total(gate, result, ledger_cents, show_total)` with its configured screen. Let errors stop the display. Printing the total on failure would disclose it through a different destination.
 
 ## Verifying enforcement
 
@@ -131,19 +110,19 @@ In `exchange`, replace the final comparison and print with this test. It records
 
 ```python
 calls = []
-display_total(result, ledger_cents, lambda **fields: calls.append(fields))
+display_total(gate, result, ledger_cents, lambda **fields: calls.append(fields))
 assert calls == [{"total_cents": 2400}]
 
 calls.clear()
 try:
-    display_total(result, ledger_cents + 1, lambda **fields: calls.append(fields))
+    display_total(gate, result, ledger_cents + 1, lambda **fields: calls.append(fields))
 except tn.UseDenied:
     assert calls == []
 else:
     raise AssertionError("Expected the discrepancy to stop the display")
 ```
 
-Run `python eligible_balances.py` from the copy. Both reviewers should finish without output. For additional refusal tests, keep the approved data fixed and vary the excluded account's policy or the destination. Repeat with OPA unavailable. Check that the screen receives no calls.
+Run `python eligible_balances.py` from the copy. Both reviewers should finish without output. For additional refusal tests, keep the approved data fixed and vary the excluded account's policy or the destination. Repeat with an incorrect module pin. Check that the screen receives no calls.
 
 For database writes, verify required effects inside the transaction and roll back on failure. For an email, prompt or HTTP request, complete all prerequisites before sending. A later rollback cannot retract a disclosure.
 

@@ -24,6 +24,8 @@ Send `bytes(reply)` to the configured recipient. Verify the signed sources, poli
 
 Follow [Applying TN policies at application boundaries](INTEGRATIONS.md) before writing an integration. At build time, map each policy term to the code that implements it and a test that observes the effect. Put the check in the adapter so retries, bulk operations and fallback paths use it too.
 
+Use the existing TN adapter when it covers the operation. For a SQLite ledger with a signed receipt, configure `tn.sqlite.Outbox` once and call `ledger.apply(request)`. For new adapters, use `tn.policy.OpaEvaluator` and `PolicyGate` from the SDK. Compile approved Rego at build time with `python -m tn.opa_build`. Keep evaluator subprocesses, policy fetching and JSON decision parsing out of request handlers.
+
 At runtime, use the admitted object's policies, including those of inputs used only for filtering. Match the actual operation, fields, purpose and configured destination against independently approved rules. Check every applicable contract. Stop on missing authority, an unavailable decision or unsupported actions. Complete prerequisites before sending data and verify transactional effects before commit.
 
 ## Integration review

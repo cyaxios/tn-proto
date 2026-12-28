@@ -1,9 +1,8 @@
 import json
 import os
-import shutil
-import subprocess
-import tarfile
 from pathlib import Path
+
+from tn.opa_build import compile_opa, compiler_path
 
 
 REGO = '''package tn.polars
@@ -143,27 +142,17 @@ def build_opa_wasm(policy, output_dir, audiences=None, *, operations=None):
         "audiences": audiences,
         "operations": sorted(set(operations)),
     }}}, indent=2), encoding="utf-8")
-    opa = _opa_binary()
-    command = [opa, "build", "-t", "wasm", "-e", "tn/polars/decision",
-               "-o", str(bundle), str(policy_rego), str(policy_data)]
-    # OPA resolves Windows drive-qualified input files against the process drive.
-    cwd = output_dir if os.name == "nt" and output_dir.is_absolute() else None
-    subprocess.run(command, check=True, capture_output=True, text=True, cwd=cwd)
-    with tarfile.open(bundle, "r:gz") as archive:
-        member = next(item for item in archive.getmembers() if item.name.endswith("policy.wasm"))
-        with archive.extractfile(member) as source:
-            policy_wasm.write_bytes(source.read())
+    wasm = compile_opa(policy_rego, "tn/polars/decision", data=policy_data,
+                       compiler=_opa_binary(), bundle=bundle)
+    policy_wasm.write_bytes(wasm)
     return policy_wasm, policy_data
 
 
 def _opa_binary():
-    configured = os.environ.get("TN_POLARS_OPA")
+    configured = os.environ.get("TN_POLARS_OPA") or os.environ.get("TN_OPA")
     if configured:
         return configured
     bundled = Path(__file__).resolve().parents[1] / ".tools" / "opa.exe"
     if bundled.exists():
         return str(bundled)
-    found = shutil.which("opa")
-    if found:
-        return found
-    raise RuntimeError("OPA binary not found; set TN_POLARS_OPA or install .tools/opa.exe")
+    return compiler_path()

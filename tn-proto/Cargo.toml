@@ -8,6 +8,7 @@ members = [
     "crypto/tn-core-py",
     "crypto/tn-hibe",
     "crypto/tn-hibe-py",
+    "crypto/tn-policy",
     "crypto/tn-py",
     "rust-sdk",
 ]

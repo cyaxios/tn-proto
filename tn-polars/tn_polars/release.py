@@ -3,21 +3,11 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-
-class PolicyDenied(Exception):
-    pass
+from tn.policy import Decision, PolicyDenied
 
 
-@dataclass(frozen=True)
-class Decision:
-    allow: bool
-    reason: str
-    decision_id: str
-    actions: tuple[dict, ...] = ()
-
-
-def require_no_pending_actions(decision):
-    """Legacy writers cannot issue a result that has outstanding required actions."""
+def require_no_pending_actions(decision: Decision) -> None:
+    """Writers must satisfy every required action before issuing a result."""
     if getattr(decision, "actions", ()):
         raise PolicyDenied("Required actions must be handled before release.")
 
@@ -36,11 +26,11 @@ class GovernedRelease:
 
 
 def read_governed_release(path, *, cipher=None, current_policy=None):
-    """Verify a release before a later governed loop consumes it.
+    """Check a release against a trusted local manifest and return its plaintext.
 
-    ``current_policy`` enables the Continuation-stage skew check: a manifest
-    compiled under any other policy fails closed. ``cipher`` unseals sealed
-    artifacts; the returned ``payload`` is the plaintext bytes either way.
+    The file digest checks consistency. Authenticate the manifest separately
+    when crossing a trust boundary. Supply ``current_policy`` to reject a
+    different compiled policy and ``cipher`` to open a sealed release.
     """
     path = Path(path)
     manifest_path = Path(str(path) + ".gov.json")

@@ -11,6 +11,7 @@ name = "_native"
 crate-type = ["cdylib"]
 
 [dependencies]
+tn-policy = { path = "../tn-policy" }
 tn-core-py = { path = "../tn-core-py" }
 tn-btn-py = { path = "../tn-btn-py" }
 tn-hibe-py = { path = "../tn-hibe-py" }

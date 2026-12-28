@@ -6,7 +6,7 @@ from . import test_tn_boundary as fixtures
 from .test_tn_boundary import OPERATIONS
 from .test_tn_boundary import setup as setup
 
-from tn_polars import Decision, PolicyDenied
+from tn_polars import PolicyDenied
 
 
 def release(setup, frame, to):
@@ -45,13 +45,16 @@ def test_callback_does_not_grant_additional_destinations(setup):
 
 
 def test_alternative_audience_with_pending_actions_is_not_allowed(setup, monkeypatch):
+    monkeypatch.setattr("tn_polars.build.REGO", """
+package tn.polars
+
+default decision := {"allow": true, "reason": "approved"}
+decision := {"allow": true, "reason": "review first", "actions": [{"action": "review"}]} if {
+    input.operation == "release"
+    input.audience == "public"
+}
+""")
     item = setup.make("recheck", {"quantity": [1]}, real=True, operations=OPERATIONS)
-    evaluate = item.evaluator._evaluate
-
-    def require_review(request):
-        if request["operation"] == "release" and request["audience"] == "public":
-            return Decision(True, "review first", "review", ({"action": "review"},))
-        return evaluate(request)
-
-    monkeypatch.setattr(item.evaluator, "_evaluate", require_review)
+    public = item.evaluator.decide({"operation": "release", "audience": "public"})
+    assert public.allow and public.actions == ({"action": "review"},)
     assert release(setup, setup.load(item), "internal") == {"internal"}

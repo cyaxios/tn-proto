@@ -2,7 +2,7 @@ package tn.settlement
 
 import rego.v1
 
-default decision := {"allow": false, "actions": []}
+default decision := {"allow": false, "reason": "unapproved settlement operation"}
 
 # A change to any term requires a new review of the SQLite grants.
 settlement if {
@@ -12,13 +12,13 @@ settlement if {
 	input.destination == "sqlite:local-settlement/effects"
 }
 
-decision := {"allow": true, "actions": []} if {
+decision := {"allow": true, "reason": "sale lookup"} if {
 	settlement
 	input.operation == "lookup"
 	input.columns == {"sale_id": "sale_id"}
 }
 
-decision := {"allow": true, "actions": ["reconcile_credit"]} if {
+decision := {"allow": true, "reason": "credit", "actions": [{"action": "verify_stored_fields"}]} if {
 	settlement
 	input.operation == "insert"
 	input.columns == {"sale_id": "sale_id", "amount": "credited"}

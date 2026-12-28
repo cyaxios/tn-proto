@@ -1,5 +1,7 @@
 //! Combined PyO3 extension for the single `tn-proto` wheel.
 
+mod policy;
+
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
@@ -11,6 +13,7 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[pymodule]
 #[pyo3(name = "_native")]
 fn native(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<policy::PolicyEvaluator>()?;
     let governed = PyModule::new(py, "governed")?;
     tn_core_py::governed::populate(py, &governed)?;
     m.add_submodule(&governed)?;

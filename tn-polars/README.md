@@ -18,7 +18,7 @@ The [signed tables example](../tn-proto/python/examples/polars_guide/README.md) 
 
 ## Local tests
 
-With Python 3.12, install the TN-Proto wheel from the same release. Set `TN_POLARS_OPA` to the OPA executable or put `opa` on your path. OPA compiles the policies to WebAssembly. TN-Polars runs the compiled evaluators in process.
+With Python 3.12, install the TN-Proto wheel from the same release. Set `TN_POLARS_OPA` to the OPA executable or put `opa` on your path. OPA compiles the policies to WebAssembly. TN-Polars supplies column sources, selection inputs and aggregate counts to TN's shared Rust runtime. The runtime evaluates the compiled rules locally. Loading an approved compiled policy requires only the matching TN wheels and their dependencies.
 
 ```sh
 python -m pip install ".[test]"

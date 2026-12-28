@@ -7,9 +7,10 @@
 - Pass a function to `work.release(eligible_total, accounts)` when a filter controls the answer. Every eligibility check can affect the total.
 - Send the signed `bytes(reply)` to its intended recipient. Trace ordinary values from `get()`, `data`, `reveal()`, model text and materialized rows to every destination, including logs and prompts. Check the policy and required actions for each use.
 - [Applying TN policies at application boundaries](INTEGRATIONS.md) shows how to translate policy terms into Rego, evaluate all contributing contracts and enforce the required actions in Python.
+- Use `tn.sqlite.Outbox` for a transactional receipt ledger. For custom adapters, use `tn.policy.PolicyGate` with the shared Rust evaluator. Keep Rego compilation in the build and decisions in the adapter.
 - Check each plaintext handoff at the adapter before the call. Use independently reviewed rules for the actual purpose, destination, operation and fields. Stop on missing permission or unsupported actions. Test that refusal leaves the destination untouched.
 - Run `python -m tn.review --json src/` on generated Python. Add `--sink partner.export` for application-specific calls. Review findings and follow calls across files manually.
 
 ## Examples
 
-In `tn-proto/python/examples/` or the distribution's `example/` directory, start with `eligible_balances.py` for a signed total and `governed_outbox.py` with `governed_outbox.rego` for SQLite decisions and reconciliation. Set `TN_OPA` to the local OPA 1.x executable or put `opa` on `PATH`.
+In `tn-proto/python/examples/` or the distribution's `example/` directory, start with `eligible_balances.py` for a signed total and `governed_outbox.py` with `governed_outbox.rego` for SQLite decisions and reconciliation. The example includes the compiled Wasm. Set `TN_OPA` only when compiling rules without `opa` on `PATH`.
