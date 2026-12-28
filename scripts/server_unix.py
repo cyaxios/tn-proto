@@ -24,10 +24,20 @@ def prepare_llama(root, source, version):
         with tarfile.open(fileobj=archive, mode="r:gz") as tar:
             tar.extractall(source, filter="data")
 
+    patch_llama(root, source, version)
+    return pin["commit"][:8]
+
+
+def patch_llama(root, source, version):
     patch = root / "tn-llama/patches/llama.cpp/tn-governed-loop.patch"
+    for relative in re.findall(r"^\+\+\+ b/(.+)$", patch.read_text(), re.MULTILINE):
+        target = (source / relative).resolve()
+        if not target.is_relative_to(source.resolve()):
+            raise ValueError("Patch target outside the source archive")
+        target.write_bytes(target.read_bytes().replace(b"\r\n", b"\n"))
     env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(source.parent))
     for flags in ([], ["--reverse", "--check"]):
-        subprocess.run(["git", "apply", "--no-index", *flags, patch],
+        subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--no-index", *flags, patch],
                        cwd=source, env=env, check=True)
     if "TN_LLAMA_CONFIG" not in (source / "tools/server/server.cpp").read_text():
         raise ValueError("Missing governed server entry point")
@@ -39,7 +49,6 @@ def prepare_llama(root, source, version):
     if text.count(old) != 1:
         raise ValueError("Unexpected llama.cpp version template")
     template.write_text(text.replace(old, new))
-    return pin["commit"][:8]
 
 
 def link_flags(output):
