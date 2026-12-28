@@ -100,12 +100,18 @@ jobs:
         run: python scripts/test_compiler.py
       - name: Test the installed protocol and signed reply paths
         shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/tn-interop
+          CARGO_PROFILE_DEV_DEBUG: '0'
         run: |
+          cp tn-proto/python/tests/test_review.py source/tn-proto/python/tests/
           python -m pytest -q -rs --tb=short -p no:cacheprovider \
             source/tn-proto/python/tests source/tn-llama/tests
       - name: Build and install the Rust source distribution
         if: matrix.platform == 'linux-x86_64'
         shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/tn-interop
         run: |
           python -m pip install "maturin==1.13.1"
           (cd source/tn-proto/python && maturin sdist -o ../../../wheelhouse)

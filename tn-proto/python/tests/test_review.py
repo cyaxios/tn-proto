@@ -156,10 +156,10 @@ def test_unrelated_python_stays_out_of_scope():
 
 def test_cli_reads_files_without_importing_or_printing_values(tmp_path, capsys):
     source = tmp_path / "handler.py"
-    source.write_text('raise AssertionError()\nx = work.receive(b"abc")\nqueue.send(x.get("private"))\n')
+    source.write_text('raise AssertionError()\nx = work.receive(b"tn_secret_payload")\nqueue.send(x.get("tn_secret_field"))\n')
     assert main([str(tmp_path), "--json"]) == 1
     output = capsys.readouterr().out
-    assert "private" not in output and "abc" not in output
+    assert "tn_secret_field" not in output and "tn_secret_payload" not in output
     finding, = json.loads(output)
     assert (finding["path"], finding["line"], finding["code"]) == (str(source), 3, "TN001")
     source.write_text("queue.send(work.receive(wire).forward())")

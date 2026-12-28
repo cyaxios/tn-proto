@@ -2,10 +2,28 @@
 
 from pathlib import Path
 import subprocess
+import tarfile
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import server_unix
+
+
+class PinnedServer(unittest.TestCase):
+    def test_patch_applies_to_vendored_line_endings(self):
+        root = Path(__file__).resolve().parents[1]
+        names = ["CMakeLists.txt", "common/build-info.cpp.in", "tools/server/CMakeLists.txt",
+                 "tools/server/server-context.cpp", "tools/server/server-context.h",
+                 "tools/server/server-task.h", "tools/server/server.cpp"]
+        with tempfile.TemporaryDirectory() as workspace:
+            source = Path(workspace).resolve()
+            with tarfile.open(root / "vendor/llama.cpp.tar.gz") as archive:
+                archive.extractall(source, members=[archive.getmember(n) for n in names], filter="data")
+            version = (root / "VERSION").read_text().strip()
+            server_unix.patch_llama(root, source, version)
+            self.assertIn("TN_LLAMA_CONFIG", (source / "tools/server/server.cpp").read_text())
+            self.assertIn(f"TN-Llama {version}", (source / "common/build-info.cpp.in").read_text())
 
 
 class NativeLibraries(unittest.TestCase):
