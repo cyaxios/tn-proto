@@ -20,6 +20,12 @@ With `work.release(eligible_total(accounts))`, Python computes the total before 
 
 Send `bytes(reply)` to the configured recipient. Verify the signed sources, policies and permitted fields on receipt. Use `data.forward()` for an unchanged publication. For explicit `derive`, include every additional contributor in `inputs=`. A fresh `session.create` or `policy_output` cannot reconstruct missing source links.
 
+## Policy enforcement for integrations
+
+Follow [Applying TN policies at application boundaries](INTEGRATIONS.md) before writing an integration. At build time, map each policy term to the code that implements it and a test that observes the effect. Put the check in the adapter so retries, bulk operations and fallback paths use it too.
+
+At runtime, use the admitted object's policies, including those of inputs used only for filtering. Match the actual operation, fields, purpose and configured destination against independently approved rules. Check every applicable contract. Stop on missing authority, an unavailable decision or unsupported actions. Complete prerequisites before sending data and verify transactional effects before commit.
+
 ## Integration review
 
 Start at each HTTP request or response, prompt, database query, file, queue, cache and log. Trace every field back through aliases, helpers, serialization and selection decisions. Check that edits copied from other records include those sources.
@@ -34,9 +40,9 @@ Start at each HTTP request or response, prompt, database query, file, queue, cac
 
 `data` and `groups` are live views. Copying a field into an ordinary Python variable gives that variable no independent policy tracking. Converting it to JSON or bytes preserves only the value.
 
-For each plaintext use that crosses a boundary, cite the policy authorizing those fields for that purpose and destination. Verify required actions and their timing. Withhold the output if evidence is missing. For OPA integrations, check that the rule applies to the verified policy reference, purpose, destination, operation and fields. Require a valid decision before passing plaintext to the integration. Reject unknown actions and verify required effects before commit.
+For each handoff, cite the terms that authorize it. A lookup, an insert and a log entry are separate uses. For OPA, verify that the application checks the decision and executes the required actions. A successful evaluator exit does not establish permission.
 
-In `governed_outbox.py`, trace the sale ID lookup and stored credit to the separate grants in `governed_outbox.rego`. Test a signed policy that the receiver expects but the rules do not cover. Confirm that SQLite receives no sale ID. Also test a lookup-only grant and a reconciliation failure.
+Test a signed contract the application expects but the rules do not cover. Check that the destination receives nothing. Where a lookup is allowed and storage is refused, verify that the lookup works and no write occurs.
 
 ## Review command
 

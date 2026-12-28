@@ -89,7 +89,8 @@ def stage(build, dest):
         for wheel in (build / part).glob("*.whl"):
             shutil.copyfile(wheel, dest / part / wheel.name)
     for name in ("VERSION", "requirements-win-x64.txt", "scripts/install.ps1", "scripts/check.py",
-                 "README.md", "AGENTS.md", "llms.txt", "tn-proto/LICENSE", "vendor/llama.cpp.LICENSE"):
+                 "README.md", "AGENTS.md", "llms.txt", "INTEGRATIONS.md",
+                 "tn-proto/LICENSE", "vendor/llama.cpp.LICENSE"):
         shutil.copyfile(ROOT / name, dest / Path(name).name)
     stage_examples(dest / "example")
     (dest / "bin").mkdir()

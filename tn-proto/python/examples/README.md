@@ -21,6 +21,14 @@ A position arrives as a signed `tn.GovernedObject`. After verification and admis
 
 [Governed text and numbers](governed_types/README.md) follows the same balance into a formatted statement. This optional example uses the separate `tn-governed` package for `TNString` and `TNNumeric`. It shows which policies survive the conversion to text and when the result becomes an ordinary Python string.
 
+## Policy checks before an integration
+
+A recipient can reconcile a total without permission to copy it into a log. If the next application needs the policies, send the signed publication to its approved destination. If it needs plaintext, put the decision in the adapter that hands over the value.
+
+Read the applicable contracts before implementing the adapter. Check the verified policies against the actual purpose, recipient, operation and fields at runtime. Perform any required transformation or reconciliation before sending. Test that the integration receives nothing when a policy changes or an action fails.
+
+The guide `INTEGRATIONS.md` at the package root uses [eligible balances](eligible_balances.py) to connect an Open Policy Agent decision to a Python display function. [SQLite settlement](#sqlite-settlement-with-open-policy-agent) shows how to verify a required effect inside a transaction.
+
 ## Adding governed numbers
 
 Each position in [portfolio_arithmetic.py](portfolio_arithmetic.py) has a numeric field named `value`. The analyst receives both positions in one workflow. The pension policy requires the reviewer to reconcile the total with the ledger. The application performs that comparison after TN verifies the reply.
