@@ -71,7 +71,7 @@ jobs:
           retention-days: 7
 
   publish:
-    if: github.ref == 'refs/heads/main' && inputs.target != 'check'
+    if: github.ref == 'refs/heads/main' && inputs.target == 'protocol'
     needs: verify
     runs-on: ubuntu-24.04
     environment: pypi
@@ -87,3 +87,20 @@ jobs:
           password: ${{ secrets.PYPI_API_TOKEN }}
           packages-dir: dist/
           attestations: false
+
+  publish-adapters:
+    if: github.ref == 'refs/heads/main' && inputs.target == 'adapters'
+    needs: verify
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: verified-distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+        with:
+          packages-dir: dist/

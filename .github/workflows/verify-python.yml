@@ -1,12 +1,17 @@
-name: Verify PyPI installation
+name: Verify public pip installation
 
 on:
   workflow_dispatch:
     inputs:
       wheels:
-        description: Published Python distributions run ID
+        description: Python distributions run ID
         required: true
         type: string
+      adapters:
+        description: Adapter distribution source
+        type: choice
+        default: release
+        options: [release, pypi]
 
 permissions:
   actions: read
@@ -48,5 +53,7 @@ jobs:
           brew list --versions openssl@3 || brew install openssl@3
           echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
           echo "OPENSSL_STATIC=1" >> "$GITHUB_ENV"
-      - name: Install from PyPI, compare wheel digests and exercise the public SDK
+      - name: Install with pip, compare wheel digests and exercise the public SDK
+        env:
+          ADAPTER_SOURCE: ${{ inputs.adapters }}
         run: python scripts/check_index.py
