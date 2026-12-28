@@ -15,7 +15,7 @@ python -m pip install "tn-proto==2026.12.31"
 python -c "import tn; print(tn.__version__)"
 ```
 
-Use a fresh CPython 3.12 environment. See [installation](docs/install.md) for offline downloads, adapters and the TN-Llama CPU server.
+Use a fresh CPython 3.12 environment. The protocol package comes from PyPI. The [adapter installer](docs/install.md#adapter-installation) uses the wheel checksums from the GitHub release. The [offline packages](docs/install.md#offline-installations) include the examples and TN-Llama CPU server.
 
 ## Reading a signed balance
 

@@ -46,20 +46,22 @@ Verify the ZIP and checksum in `dist` with a fresh [offline installation](instal
 
 ## PyPI publication
 
-Review the files and SHA-256 digests from the check run. The publication job uses the GitHub `pypi` environment and the `PYPI_API_TOKEN` secret. The token needs publication rights for the selected projects.
+Review the files and SHA-256 digests from the check run. The protocol job uses the GitHub `pypi` environment and a `PYPI_API_TOKEN` scoped to `tn-proto`. The adapter job uses PyPI Trusted Publishing.
 
 ```sh
 gh workflow run publish-python.yml --ref main -f wheels="$WHEELS" -f target=protocol
 ```
 
-Wait for the protocol package to appear on PyPI. Install its pinned version in a fresh environment and run the [balance check](../tn-proto/python/README.md). Then publish the adapters from the same wheel run.
+Wait for the protocol package to appear on PyPI. Install its pinned version in a fresh environment and run the [balance check](../tn-proto/python/README.md). Before the first upload of each adapter, register a [pending publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) in the intended PyPI account. Use the project names `tn-catalog`, `tn-duckdb`, `tn-llama-client`, `tn-polars` and `tn-postgres`. Each entry uses GitHub owner `cyaxios`, repository `tn-proto`, workflow `publish-python.yml` and environment `pypi`.
+
+Publish the adapters from the same wheel run once all entries are registered.
 
 ```sh
 gh workflow run publish-python.yml --ref main -f wheels="$WHEELS" -f target=adapters
 ```
 
-After publication, verify clean PyPI installs on each platform. The workflow compares downloaded wheel digests with the checked artifacts, runs `python -m pip check` and exercises signed messages and adapters.
+The [GitHub adapter installer](install.md#adapter-installation) uses the five verified pure Python wheels as release assets. Each adapter line in `tn-adapters-2026.12.31.txt` pins the direct wheel URL with its SHA-256 digest. Verify those installs with `adapters=release`. After publishing all projects to PyPI, select `adapters=pypi` to check the index alone. The workflow compares downloaded wheel digests with the checked artifacts, runs `python -m pip check` and exercises signed messages and adapters.
 
 ```sh
-gh workflow run verify-python.yml --ref main -f wheels="$WHEELS"
+gh workflow run verify-python.yml --ref main -f wheels="$WHEELS" -f adapters=release
 ```

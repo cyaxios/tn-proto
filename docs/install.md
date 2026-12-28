@@ -15,9 +15,24 @@ python -c "import tn; print(tn.__version__)"
 
 The last command prints `2026.12.31`. Run the [balance check](../tn-proto/python/README.md) to create and reopen a signed message. The package name is `tn-proto`. Python imports it as `tn`.
 
-Use the package for the operation your application performs. Each adapter declares the matching protocol version.
+## Adapter installation
 
-| Operation | Package for `python -m pip install` | Import |
+PyPI supplies `tn-proto`. The [release file](https://github.com/cyaxios/tn-proto/releases/download/v2026.12.31/tn-adapters-2026.12.31.txt) gives pip the GitHub URL and SHA-256 checksum of each adapter wheel. Use `-r` to install the whole set. The optional extras below add the OpenAI client, release cards and Delta Lake.
+
+```sh
+python -m pip install -r https://github.com/cyaxios/tn-proto/releases/download/v2026.12.31/tn-adapters-2026.12.31.txt "tn-llama-client[openai]" "tn-polars[cards,delta]"
+python -m pip check
+```
+
+For a single integration, use the same file with `-c` and name the package. For example, this installs DuckDB support and its catalog dependency.
+
+```sh
+python -m pip install -c https://github.com/cyaxios/tn-proto/releases/download/v2026.12.31/tn-adapters-2026.12.31.txt tn-duckdb
+```
+
+Choose the package that fits the operation.
+
+| Operation | Package after `-c` and the release file | Import |
 | --- | --- | --- |
 | Sign, verify, calculate, release or settle a SQLite request | `tn-proto==2026.12.31` | `tn` |
 | Locate a signed dataset edition | `tn-catalog==2026.12.31` | `tn_catalog` |
@@ -29,7 +44,7 @@ Use the package for the operation your application performs. Each adapter declar
 The [signed Polars guide](../tn-proto/python/examples/polars_guide/README.md) loads tables through the catalog. Install both packages before running it from the source tree.
 
 ```sh
-python -m pip install "tn-polars==2026.12.31" "tn-catalog==2026.12.31"
+python -m pip install -c https://github.com/cyaxios/tn-proto/releases/download/v2026.12.31/tn-adapters-2026.12.31.txt tn-polars tn-catalog
 python tn-proto/python/examples/polars_guide/governed.py
 ```
 
