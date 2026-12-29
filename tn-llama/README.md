@@ -75,6 +75,30 @@ wire = reply.tn.forward()
 
 Use the original reply to access the report. Copying the SDK response or exporting it to JSON leaves out the signed message.
 
+## CODASPY policy change
+
+The live CODASPY test sent the [email draft](../README.md#tn-llama) from case `peep-3505` to TN-Llama running the Laguna-S-2.1 model. The SDK’s `NativeOutputReader` keeps the signed input in `reader.expected_source`. Both sizes include the encrypted policy and signature.
+
+```python
+print("Signed input", len(bytes(reader.expected_source)), "bytes")
+print("Signed reply", len(reply.tn.forward()), "bytes")
+```
+
+```text
+Signed input 8890 bytes
+Signed reply 6157 bytes
+```
+
+The next request carried the same rules in a newly signed message. The application sent no separate policy update.
+
+The policy author added this instruction.
+
+> Record the review in the internal audit log.
+
+While TN-Llama was running, the application supplied the new signed policy and a signed record identifying which input it governed. The model received the new instruction but wrote prose outside the required report. TN-Llama returned `tn_model_prose_not_allowed` and withheld the report.
+
+When the application submitted a newly signed input under the superseded policy, TN-Llama returned `tn_governed_use_denied` before calling the model.
+
 ## Recipient configuration
 
 The server has keys to read the input. The application has separate keys to read the report. Its reader checks the report's source, policy, signer, purpose and destination before opening the answer.

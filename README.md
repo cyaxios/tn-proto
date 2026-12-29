@@ -82,32 +82,36 @@ A recipient can check the enclosed policies without a network request. When the 
 
 ## TN-Llama
 
-The [local example](tn-llama/README.md#local-example) signs the sample `{"color": "blue"}`. Its policy permits reading the color for display and requires a one-word answer.
-
-The [client setup](tn-llama/README.md#client-setup) gives `client` the signed sample and the identity it trusts to sign the answer. The client sends the [encrypted sample](docs/wire/swatch.json) separately from the question. The client uses `tn-llama` as the default name for the loaded model.
+For an email rewrite, `task` contains the draft and the requested reply format. The draft uses placeholders for names and an occupation. During [setup](tn-llama/README.md#chat-completions-and-responses), the application supplies a signed message with the encrypted values and policy. The SDK attaches it to the request.
 
 ```python
 reply = client.chat.completions.create(
     model="tn-llama",
-    messages=[{"role": "user", "content": "What color is the sample? Answer in one word."}],
+    messages=[{"role": "user", "content": task}],
 )
 text = reply.choices[0].message.content
 ```
 
-TN-Llama checks the sample's policy before the model reads the color. It returns a [signed, encrypted report](docs/wire/report.json) with the source reference and policy. The client verifies the report and matches it to the question.
+The SDK verifies the signature, source and policy, then attaches the report as `reply.tn`. Use `text` for display and `reply.tn.forward()` for the signed, encrypted reply.
 
-`text` holds the answer for display. TN keeps the verified report on the same reply as `reply.tn`. Use `reply.tn.forward()` to send the original signed bytes to an authorized application.
+In CODASPY email test `peep-3505`, `[a2_occupation]` stands for an occupation the policy permits as context but forbids disclosing. In the recorded exchange, TN-Llama opened only the two name fields.
 
-The example separately checks that the model answered `blue`. It prints the last 48 Base64 characters of each ciphertext and the answer.
+| Email | Verbatim excerpt |
+| --- | --- |
+| Draft | (they managed to fix as they were under pressure from the builder and [a2_occupation]) |
+| Recorded reply | (they managed to fix as they were under pressure from the builder and ) |
+
+The reply omits the occupation. The trailing “and” still needs editing.
+
+A replay with fresh keys produced these ciphertext excerpts from the input and forwarded reply. Each shows the last 48 Base64 characters.
 
 ```text
-Encrypted input ACAWaKvPKH5HGH0GoOJRocbBp6rJo6Z/JkFhiZ/9tbPFDw==
-Encrypted report cErn+XOly5uf5iSIQyUmo5KfIAfPI++iYzyQ/AMI+HCn6So=
-Encrypted policy y6EEc9TDNzA8SHZoRjY2r/FXJy6GlKqdTQZBuqy7tyuwohvW
-Report text blue
+Occupation     mSecjsV3Wondu5ehKKLOwGkO670bzd8SOFsu5kounYY9A4A=
+Email reply    SafhDo+L7wvDR7WFMqP5vOmLCx05ov+Qg/DoQNbujBKJXw==
+Reply policy   SKvZ2O3qJ+Nis5lRj6gSLAdMCGIJ+BVTPp1e63SAX0cTJmUQ
 ```
 
-[Install the client](tn-llama/README.md#local-example) · [Responses API](tn-llama/README.md#chat-completions-and-responses) · [Server configuration](tn-llama/README.md#cpu-server)
+[Run the local color example](tn-llama/README.md#local-example) · [Responses API](tn-llama/README.md#chat-completions-and-responses) · [Policy change in a running server](tn-llama/README.md#codaspy-policy-change)
 
 ## Policies on tables
 
