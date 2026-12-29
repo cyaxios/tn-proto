@@ -8,14 +8,24 @@ import platform
 import runpy
 import subprocess
 import sys
+import sysconfig
 
 ROOT = Path(__file__).resolve().parent
 PLATFORMS = ("linux-x86_64", "macos-arm64", "macos-x86_64")
 
 
-def check_platform(expected):
-    if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 12):
-        raise SystemExit("Use CPython 3.12 with the venv module and pip.")
+def runtime():
+    major, minor = sys.version_info[:2]
+    if (sys.implementation.name != "cpython" or (major, minor) not in {(3, 12), (3, 13), (3, 14)}
+            or sysconfig.get_config_var("Py_GIL_DISABLED")):
+        raise SystemExit("Use standard CPython 3.12, 3.13 or 3.14 with venv and pip.")
+    return f"{major}.{minor}"
+
+
+def check_platform(expected, required=None):
+    active = runtime()
+    if required is not None and required != active:
+        raise SystemExit(f"This archive requires CPython {required}. Found {active}.")
     system = "macos" if sys.platform == "darwin" else sys.platform
     actual = f"{system}-{platform.machine()}"
     if expected not in PLATFORMS or expected != actual:
@@ -33,7 +43,7 @@ def verify_files(root):
             if hashlib.file_digest(source, "sha256").hexdigest() != digest:
                 raise ValueError(f"SHA-256 mismatch for {name}")
         verified.add(name)
-    required = {"check.py", "check_unix.py", "VERSION", "PLATFORM", "requirements.txt",
+    required = {"check.py", "check_unix.py", "VERSION", "PLATFORM", "PYTHON", "requirements.txt",
                 "bin/tn-llama", "install.sh"}
     if required - verified:
         raise ValueError("Incomplete release manifest")
@@ -79,8 +89,8 @@ def main():
     modes.add_parser("install").add_argument("destination", nargs="?", type=Path, default=ROOT / ".venv")
     modes.add_parser("verify")
     args = parser.parse_args()
-    check_platform((ROOT / "PLATFORM").read_text().strip())
     verify_files(ROOT)
+    check_platform((ROOT / "PLATFORM").read_text().strip(), (ROOT / "PYTHON").read_text().strip())
     if args.mode == "install":
         install(args.destination.absolute())
     else:

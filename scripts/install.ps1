@@ -16,6 +16,9 @@ foreach ($line in Get-Content -LiteralPath "$PSScriptRoot/SHA256SUMS" -Encoding 
     }
     $verified[$name] = $true
 }
+foreach ($name in 'check.py', 'PYTHON', 'VERSION', 'requirements-win-x64.txt') {
+    if (!$verified[$name]) { throw "Missing checksum for $name" }
+}
 foreach ($dir in 'wheels', 'deps') {
     foreach ($file in Get-ChildItem -LiteralPath "$PSScriptRoot/$dir" -File -Force) {
         if (!$verified["$dir/$($file.Name)"] -or $file.Extension -ne '.whl') {
@@ -24,7 +27,10 @@ foreach ($dir in 'wheels', 'deps') {
     }
 }
 $packages = @(& $Python -I "$PSScriptRoot/check.py" --requirements)
-if ($LASTEXITCODE -or !$packages) { throw 'The offline wheel set requires CPython 3.12 for Windows x64.' }
+if ($LASTEXITCODE -or !$packages) {
+    $version = (Get-Content -LiteralPath "$PSScriptRoot/PYTHON" -Raw).Trim()
+    throw "Use standard CPython $version for Windows x64 with this archive."
+}
 & $Python -I -m venv $Environment
 if ($LASTEXITCODE) { throw 'Could not create the virtual environment.' }
 $py = Join-Path $Environment 'Scripts/python.exe'

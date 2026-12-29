@@ -13,7 +13,7 @@ import tomllib
 from urllib.parse import urljoin
 from zipfile import ZipFile
 
-from wheels import portable_wheel
+from wheels import check_python_requirement, portable_wheel
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "source"
@@ -121,6 +121,7 @@ def verify_wheel(wheel):
     with ZipFile(wheel) as z:
         entry, = [name for name in z.namelist() if name.endswith(".dist-info/METADATA")]
         meta = BytesParser().parsebytes(z.read(entry))
+        check_python_requirement(meta)
         package = meta["Name"]
         if package not in PACKAGES or meta["Version"] != VERSION or not meta.get_payload():
             raise ValueError(f"Missing or inconsistent metadata for {package}")

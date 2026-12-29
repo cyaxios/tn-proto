@@ -122,3 +122,52 @@ jobs:
           path: wheelhouse/
           if-no-files-found: error
           retention-days: 14
+
+  compatibility:
+    needs: build
+    name: Install on ${{ matrix.platform }} with CPython ${{ matrix.python }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.13', '3.14']
+        platform: [linux-x86_64, linux-arm64, windows-x64, macos-arm64, macos-x86_64]
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-22.04
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+          - platform: windows-x64
+            runner: windows-2022
+          - platform: macos-arm64
+            runner: macos-15
+          - platform: macos-x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: wheels-${{ matrix.platform }}
+          path: wheelhouse
+      - name: Prepare OpenSSL for Intel Macs
+        if: matrix.platform == 'macos-x86_64'
+        run: |
+          brew list --versions openssl@3 || brew install openssl@3
+          echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+          echo "OPENSSL_STATIC=1" >> "$GITHUB_ENV"
+      - name: Exercise the built distributions and embedded policies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install wheelhouse/*.whl "tn-llama-client[openai]" "tn-polars[cards,delta]"
+          python -m pip check
+          python scripts/check_index.py verify
+          python examples/add.py
+          python examples/polars_filter.py
+          python examples/duckdb_groups.py

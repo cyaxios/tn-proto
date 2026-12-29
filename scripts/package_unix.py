@@ -1,6 +1,7 @@
-"""Package and verify a CPython 3.12 release on the native Unix target."""
+"""Package and verify an offline release on the native Unix target."""
 
 from argparse import ArgumentParser
+from email.parser import BytesParser
 import os
 from pathlib import Path
 import shutil
@@ -10,10 +11,11 @@ import tarfile
 from tempfile import TemporaryDirectory
 import zipfile
 
-from check_unix import PLATFORMS, check_platform
+from check_unix import PLATFORMS, check_platform, runtime
+from wheels import check_python_requirement
 
 SCRIPTS = Path(__file__).resolve().parent
-LOCK = SCRIPTS / "requirements-unix-cp312.txt"
+LOCK = SCRIPTS / "requirements-unix.txt"
 
 
 def command(*argv, **options):
@@ -90,6 +92,9 @@ def tn_pins(release, directory):
     expected = dict(release.PACKAGES)
     for path in sorted(directory.glob("*.whl")):
         name = release.verify_wheel(path)
+        with zipfile.ZipFile(path) as archive:
+            info, = (n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
+            check_python_requirement(BytesParser().parsebytes(archive.read(info)))
         if name not in expected:
             raise ValueError(f"Unexpected TN wheel {path.name}")
         pin = f"{name}{expected.pop(name)}=={release.VERSION}"
@@ -141,7 +146,7 @@ def stage_files(release, dest, target, commit):
     (dest / "install.sh").chmod(0o755)
     shutil.copyfile(SCRIPTS.parent / "README.md", dest / "README.md")
     guides = command("git", "-C", SCRIPTS.parent, "ls-files", "--",
-                     "docs", "tn-*/README.md").splitlines()
+                     "docs", "tn-*/README.md", "examples/*.py", "examples/*.md").splitlines()
     for file in guides:
         path = dest / file
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -150,6 +155,7 @@ def stage_files(release, dest, target, commit):
     packaging = command("git", "-C", SCRIPTS.parent, "rev-parse", "HEAD")
     (dest / "PACKAGING_COMMIT").write_text(packaging + "\n")
     (dest / "PLATFORM").write_text(target + "\n")
+    (dest / "PYTHON").write_text(runtime() + "\n")
     source = dest / "tn-src.zip"
     release.git("archive", "--format=zip", "--prefix=tn-src/", "--output", str(source), commit)
     with zipfile.ZipFile(source) as archive:
@@ -171,7 +177,8 @@ def package(source, build, output, target):
     release, commit = release_source(source)
     if (build / "wheels/COMMIT").read_text().strip() != commit:
         raise ValueError("Wheel source differs from the tag")
-    name = f"TN-{release.VERSION}-{target}"
+    suffix = runtime().replace(".", "")
+    name = f"TN-{release.VERSION}-{target}-cp{suffix}"
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f"{name}.tar.gz"
     if archive.exists() or archive.with_suffix(".gz.sha256").exists():

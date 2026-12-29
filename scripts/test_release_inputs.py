@@ -167,7 +167,7 @@ class ReleaseFiles(unittest.TestCase):
     def write_wheel(self, name, platform=LINUX, *, version=VERSION, pin=VERSION,
                     project_url=wheels.REPO, description="TN", payload=b"module\n",
                     tag=None, extra=None, binary=b"native", license_text=b"Apache-2.0\n",
-                    record=True, policy=b"wasm"):
+                    record=True, policy=b"wasm", requires_python=">=3.12"):
         dist = name.replace("-", "_")
         native = name == "tn-proto"
         tag = tag or (f"cp39-abi3-{PLATFORMS[platform]}" if native else "py3-none-any")
@@ -179,6 +179,8 @@ class ReleaseFiles(unittest.TestCase):
         (source / module).parent.mkdir(parents=True, exist_ok=True)
         (source / module).write_bytes(b"module\n")
         fields = [f"Name: {name}", f"Version: {version}"]
+        if requires_python:
+            fields.append(f"Requires-Python: {requires_python}")
         if project_url:
             fields.append(f"Project-URL: Repository, {project_url}")
         if not native and pin:
@@ -201,6 +203,14 @@ class ReleaseFiles(unittest.TestCase):
             if record:
                 self.write_record(archive, info)
         return path
+
+    def test_required_runtime_matches_the_supported_minimum(self):
+        for name in ("tn-proto", "tn-catalog"):
+            for requirement in (None, ">=3.11", ">=3.13"):
+                with self.subTest(name=name, requirement=requirement):
+                    path = self.write_wheel(name, requires_python=requirement)
+                    with self.assertRaisesRegex(ValueError, "Requires-Python"):
+                        wheels.verify_wheel(path)
 
     def test_wrong_source_marker(self):
         (self.directory(LINUX) / "COMMIT").write_text(OTHER)

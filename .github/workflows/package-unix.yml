@@ -22,6 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        python: ['3.12', '3.13', '3.14']
+        platform: [linux-x86_64, macos-arm64, macos-x86_64]
         include:
           - runner: ubuntu-22.04
             platform: linux-x86_64
@@ -40,7 +42,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
       - id: metadata
         run: python scripts/wheel_release.py release
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -78,7 +80,7 @@ jobs:
           python scripts/package_unix.py --source source --out build --dest dist --platform "$PLATFORM"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         with:
-          name: offline-${{ matrix.platform }}
+          name: offline-${{ matrix.platform }}-py${{ matrix.python }}
           path: dist/
           compression-level: 0
           if-no-files-found: error

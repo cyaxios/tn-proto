@@ -1,4 +1,4 @@
-"""Make local crate references in wheel dependency inventories portable."""
+"""Check TN wheel requirements and make crate inventory paths portable."""
 
 import base64
 import csv
@@ -7,6 +7,11 @@ import io
 import json
 from pathlib import Path
 import zipfile
+
+
+def check_python_requirement(metadata):
+    if metadata.get_all("Requires-Python", []) != [">=3.12"]:
+        raise ValueError(f"Expected Requires-Python >=3.12 for {metadata['Name']}")
 
 
 def portable_inventory(data, root):

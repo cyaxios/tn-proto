@@ -21,7 +21,7 @@ class InstallationFiles(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
-        self.files = ("check.py", "check_unix.py", "install.sh", "PLATFORM", "VERSION",
+        self.files = ("check.py", "check_unix.py", "install.sh", "PLATFORM", "VERSION", "PYTHON",
                       "requirements.txt", "bin/tn-llama", "deps/pkg.whl", "wheels/tn.whl")
         lines = []
         for name in self.files:
@@ -57,6 +57,41 @@ class InstallationFiles(unittest.TestCase):
 
 
 class NativePackage(unittest.TestCase):
+    def test_runtime_floor_applies_to_earlier_release_artifacts(self):
+        release = SimpleNamespace(PACKAGES={"tn-proto": ""}, VERSION="1.0", digest=digest,
+                                  verify_wheel=lambda _: "tn-proto")
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            path = directory / "tn_proto-1.0-cp39-abi3-macosx_13_0_arm64.whl"
+            for minimum in ("3.11", "3.12"):
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("tn_proto-1.0.dist-info/METADATA",
+                                     f"Name: tn-proto\nRequires-Python: >={minimum}\n")
+                pins = package_unix.tn_pins(release, directory)
+                if minimum == "3.11":
+                    with self.assertRaisesRegex(ValueError, "Requires-Python"):
+                        list(pins)
+                else:
+                    self.assertEqual(list(pins), [(path, "tn-proto==1.0", digest(path))])
+
+    def test_supported_runtimes(self):
+        for minor in (12, 13, 14):
+            with patch.object(check_unix.sys, "version_info", (3, minor)), \
+                    patch.object(check_unix.sysconfig, "get_config_var", return_value=0):
+                self.assertEqual(check_unix.runtime(), f"3.{minor}")
+
+    def test_mismatched_archive(self):
+        with patch.object(check_unix, "runtime", return_value="3.14"):
+            with self.assertRaisesRegex(SystemExit, "requires CPython 3.13"):
+                check_unix.check_platform("linux-x86_64", "3.13")
+
+    def test_reject_free_threaded_and_unsupported_versions(self):
+        for minor, free_threaded in ((11, 0), (15, 0), (14, 1)):
+            with patch.object(check_unix.sys, "version_info", (3, minor)), \
+                    patch.object(check_unix.sysconfig, "get_config_var", return_value=free_threaded):
+                with self.assertRaises(SystemExit):
+                    check_unix.runtime()
+
     def test_reject_cross_architecture(self):
         with patch.object(check_unix.platform, "machine", return_value="x86_64"):
             with self.assertRaises(SystemExit):

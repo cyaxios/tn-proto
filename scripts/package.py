@@ -12,12 +12,13 @@ import subprocess
 import sys
 import zipfile
 
-from check import PACKAGES, check_server
+from check import PACKAGES, PYTHON_VERSION, WINDOWS_MINORS, check_server, windows_python
+from wheels import check_python_requirement
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / "VERSION").read_text().strip()
 TAG = "v" + VERSION
-NAME = f"TN-{VERSION}-windows-x64"
+NAME = f"TN-{VERSION}-windows-x64-cp{PYTHON_VERSION.replace('.', '')}"
 POLICIES = {
     "tn-polars": ("tn-polars", "tn_polars/tn_polars"),
     "tn-catalog": ("tn-catalog", "tn_catalog/access"),
@@ -43,6 +44,7 @@ def verify_wheel(path):
             raise ValueError(f"Damaged wheel {path.name}")
         record, = (n for n in names if n.endswith(".dist-info/RECORD"))
         metadata = BytesParser().parsebytes(z.read(record[:-6] + "METADATA"))
+        check_python_requirement(metadata)
         if metadata["Version"] != VERSION:
             raise ValueError(f"Version mismatch in {path.name}")
         rows = list(csv.reader(io.StringIO(z.read(record).decode())))
@@ -68,11 +70,24 @@ def verify_wheel(path):
         return package
 
 
-def verify_dependencies(directory):
+def dependency_pins(path, version):
+    markers = {f'python_version == "{v}"': v for v in WINDOWS_MINORS}
     locked = {}
-    for line in (ROOT / "requirements-win-x64.txt").read_text().splitlines():
-        pin, expected = line.split(" --hash=sha256:")
+    for line in path.read_text().splitlines():
+        requirement, expected = line.split(" --hash=sha256:")
+        pin, separator, marker = requirement.partition(" ; ")
+        if separator and marker not in markers:
+            raise ValueError(f"Unexpected dependency marker {marker}")
+        if separator and markers[marker] != version:
+            continue
+        if pin in locked:
+            raise ValueError(f"Duplicate dependency {pin}")
         locked[pin] = expected
+    return locked
+
+
+def verify_dependencies(directory):
+    locked = dependency_pins(ROOT / "requirements-win-x64.txt", PYTHON_VERSION)
     for path in directory.glob("*.whl"):
         name, version, *_ = path.name.split("-")
         pin = name.lower().replace("_", "-") + "==" + version
@@ -95,7 +110,8 @@ def validate(build):
 
 
 def stage_guides(dest):
-    guides = ("tn-proto/python/examples", "tn-*/README.md", "tn-duckdb/examples",
+    guides = ("docs", "examples/*.py", "examples/*.md", "tn-proto/python/examples",
+              "tn-*/README.md", "tn-duckdb/examples", "tn-duckdb/walkthrough.html",
               "tn-postgres/examples", "tn-proto/LICENSE", "vendor/llama.cpp.LICENSE")
     for name in git("ls-files", "--", *guides).splitlines():
         target = dest / name
@@ -108,8 +124,11 @@ def stage_guides(dest):
 
 
 def stage(build, dest):
+    marker = build / "PYTHON"
+    windows_python(marker.read_text().strip() if marker.exists() else None)
     validate(build)
     dest.mkdir(parents=True)
+    (dest / "PYTHON").write_text(PYTHON_VERSION + "\n")
     for part in ("deps", "wheels"):
         (dest / part).mkdir()
         for wheel in (build / part).glob("*.whl"):

@@ -1,10 +1,15 @@
 # Installing TN
 
-The Python SDK lets an application create, receive and release TN messages. It includes the native Rust implementation. A platform archive adds the CPU model server, examples, compiled policies, Python dependencies and a copy of the tagged source.
+The protocol package includes the native Rust library. Install the adapters for table operations or the model client for TN-Llama. Offline archives include the CPU server and its dependencies.
 
 ## Python packages
 
-Create a virtual environment with CPython 3.12. On Windows run `py -3.12 -m venv .venv` and then `.\.venv\Scripts\Activate.ps1`. On Linux or macOS run `python3.12 -m venv .venv` and then `. .venv/bin/activate`.
+Use standard CPython 3.12, 3.13 or 3.14. Create a virtual environment with the interpreter you intend to run. These commands use 3.13.
+
+| Platform | Create | Activate |
+| --- | --- | --- |
+| Windows | `py -3.13 -m venv .venv` | `.\.venv\Scripts\Activate.ps1` |
+| Linux or macOS | `python3.13 -m venv .venv` | `. .venv/bin/activate` |
 
 ```sh
 python -m pip install --upgrade pip
@@ -13,7 +18,7 @@ python -m pip check
 python -c "import tn; print(tn.__version__)"
 ```
 
-The last command prints `2026.12.31`. Run the [balance check](../tn-proto/python/README.md) to create and reopen a signed message. The package name is `tn-proto`. Python imports it as `tn`.
+The last command prints `2026.12.31`. Run [the addition example](../examples/add.py) from the repository root to verify a signed reply.
 
 ## Adapter installation
 
@@ -52,7 +57,7 @@ Install `"tn-polars[cards,delta]==2026.12.31"` for release cards and Delta Lake.
 
 ## Offline installations
 
-Download the archive for the machine that will run TN and the matching `.sha256` file from [TN 2026.12.31](https://github.com/cyaxios/tn-proto/releases/tag/v2026.12.31). Each installer creates a new `.venv` with CPython 3.12, checks file hashes, installs local wheels and runs a signed exchange. Choose a fresh folder so that an existing environment remains intact. To activate it afterward, use the activation command for your platform above.
+Download the archive for the machine that will run TN and the matching `.sha256` file from [TN 2026.12.31](https://github.com/cyaxios/tn-proto/releases/tag/v2026.12.31). The published archives listed below require CPython 3.12. For an archive with a runtime suffix, match `cp312`, `cp313` or `cp314` to 3.12, 3.13 or 3.14 respectively. Use the full archive name in the commands below. Each installer checks the file hashes, creates a new `.venv` and tests a signed exchange.
 
 | System | Archive | Installer |
 | --- | --- | --- |
@@ -63,7 +68,7 @@ Download the archive for the machine that will run TN and the matching `.sha256`
 
 ### Windows
 
-Use PowerShell with 64-bit Python 3.12 on PATH. The offline installer starts TN-Llama, which requires the Microsoft Visual C++ x64 Redistributable with the OpenMP runtime. Compare the printed digest with the downloaded checksum before extraction.
+In PowerShell, put the matching 64-bit interpreter on PATH or pass its path to `./install.ps1 -Python`. The offline installer starts TN-Llama, which requires the Microsoft Visual C++ x64 Redistributable with the OpenMP runtime. Compare the printed digest with the downloaded checksum before extraction.
 
 ```powershell
 $name = "TN-2026.12.31-windows-x64"
@@ -72,7 +77,7 @@ Get-Content "$name.zip.sha256"
 Expand-Archive "$name.zip" -DestinationPath .
 Set-Location $name
 ./install.ps1
-./.venv/Scripts/python.exe tn-proto/python/examples/portfolio_arithmetic.py
+./.venv/Scripts/python.exe tn-proto/python/examples/governed_hello.py
 ```
 
 For model hosting, follow the [TN-Llama CPU server instructions](https://github.com/cyaxios/tn-proto/blob/main/tn-llama/README.md#cpu-server). The short launch command in the ZIP omits required authentication and server options.
@@ -81,7 +86,7 @@ The Windows archive includes the [DuckDB walkthrough](../tn-duckdb/walkthrough.h
 
 ### Linux and macOS
 
-Use the name from the table for your CPU. Python 3.12 must include `venv` and pip. These commands use Linux x86-64. On macOS replace the value of `name` and use `shasum -a 256 -c "$name.tar.gz.sha256"` for the checksum.
+Use the name from the table for your CPU. The interpreter must include `venv` and pip. Set `PYTHON` to its path to override the installer default. These commands use Linux x86-64. On macOS replace the value of `name` and use `shasum -a 256 -c "$name.tar.gz.sha256"` for the checksum.
 
 ```sh
 name=TN-2026.12.31-linux-x86_64
@@ -89,10 +94,10 @@ sha256sum -c "$name.tar.gz.sha256"
 tar -xzf "$name.tar.gz"
 cd "$name"
 ./install.sh
-./.venv/bin/python tn-proto/python/examples/portfolio_arithmetic.py
+./.venv/bin/python tn-proto/python/examples/governed_hello.py
 ```
 
-Both peers print `3900 cents reconciled`. The exercise uses temporary local identities. See [keys and peer identities](keys.md) to reuse keys across processes.
+The signed greeting prints `Hello, world!`. Use [persistent keys](keys.md) to reopen a message after the program exits.
 
 ## Platform checks
 

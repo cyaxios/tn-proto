@@ -23,6 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        python: ['3.12', '3.13', '3.14']
         runner: [ubuntu-22.04, ubuntu-24.04-arm, windows-2022, macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -35,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
       - name: Verify the distribution run
         env:
           WHEEL_RUN: ${{ inputs.wheels }}

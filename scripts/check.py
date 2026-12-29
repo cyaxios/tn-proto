@@ -8,6 +8,8 @@ import sys
 import sysconfig
 from tempfile import TemporaryDirectory
 
+WINDOWS_MINORS = ("3.12", "3.13", "3.14")
+PYTHON_VERSION = f"{sys.version_info.major}.{sys.version_info.minor}"
 PACKAGES = {
     "tn-proto": "",
     "tn-llama-client": "[openai]",
@@ -18,10 +20,12 @@ PACKAGES = {
 }
 
 
-def windows_python():
-    if (sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 12)
-            or sysconfig.get_platform() != "win-amd64"):
-        raise SystemExit("Use CPython 3.12 on Windows x64.")
+def windows_python(required=None):
+    if (sys.implementation.name != "cpython" or PYTHON_VERSION not in WINDOWS_MINORS
+            or sysconfig.get_platform() != "win-amd64" or sysconfig.get_config_var("Py_GIL_DISABLED")):
+        raise SystemExit(f"Use standard CPython {', '.join(WINDOWS_MINORS)} on Windows x64.")
+    if required is not None and required != PYTHON_VERSION:
+        raise SystemExit(f"This package requires CPython {required}, found {PYTHON_VERSION}.")
     # Polars identifies the CPU family through platform.machine() before probing CPUID.
     os.environ.setdefault("PROCESSOR_ARCHITECTURE", "AMD64")
 
@@ -93,8 +97,8 @@ def check_server(path, version):
 
 
 def main():
-    windows_python()
     root = Path(__file__).resolve().parent
+    windows_python((root / "PYTHON").read_text().strip())
     version = (root / "VERSION").read_text().strip()
     if sys.argv[1:] == ["--requirements"]:
         print(*requirements(version), sep="\n")

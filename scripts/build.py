@@ -1,11 +1,11 @@
-"""Build TN for Windows x64 with Python 3.12. Run from the repository root."""
+"""Build TN for Windows x64 with the selected CPython interpreter. Run from the repository root."""
 
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-from check import PACKAGES, requirements, windows_python
+from check import PACKAGES, PYTHON_VERSION, requirements, windows_python
 from wheels import portable_wheel
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,7 +24,8 @@ def run(*args, cwd=ROOT, **options):
 
 
 def environment():
-    windows_python()
+    marker = OUT / "PYTHON"
+    windows_python(marker.read_text().strip() if marker.exists() else None)
     os.environ.update(
         CARGO_TARGET_DIR=str(TARGET),
         PYO3_PYTHON=sys.executable,
@@ -78,6 +79,7 @@ def server():
 def main():
     environment()
     WHEELS.mkdir(parents=True)
+    (OUT / "PYTHON").write_text(PYTHON_VERSION + "\n")
     server()
     python_packages()
 
