@@ -109,19 +109,36 @@ Parsing verifies the publication. The application still needs to admit it for th
 
 The [Rust parser](https://github.com/cyaxios/tn-proto/blob/v2026.12.31/tn-proto/crypto/tn-core/src/governed/object.rs) and [cross-language fixture test](https://github.com/cyaxios/tn-proto/blob/v2026.12.31/tn-proto/python/tests/test_governed_wire_fixture.py) cover the envelope and signed examples.
 
-## Signed replies
+## Captured messages
 
-A reviewer who asks for a portfolio total needs the rules on both balances. In the [portfolio example](../tn-proto/python/examples/portfolio_arithmetic.py), the analyst's configured workflow admits each position, checks the proposed output and addresses the reply to the reviewer.
+Run this code from the repository root to verify the signatures and inspect the public field names in the [sum](wire/sum.json), the [model input](wire/swatch.json) and the [model report](wire/report.json).
 
 ```python
-def summarize(work, first, second):
-    left = work.receive(first)
-    right = work.receive(second)
-    total = left.value + right.value
-    return bytes(work.release({"total_cents": total}))
+from pathlib import Path
+import tn
+
+for name in ("sum", "swatch", "report"):
+    message = tn.GovernedObject.read(Path("docs/wire") / f"{name}.json")
+    print(message.object_type, message.group_names)
+    for group in message.group_names:
+        if group != "tn.agents":
+            print(group, sorted(message.envelope[group]["field_hashes"]))
 ```
 
-The two governed numbers carry their source references through addition. Releasing the total creates a new signed publication. Its governance includes `source_lineage` identifying both inputs. The reviewer checks the analyst, sources and policies, then reconciles 3,900 cents with the ledger. The example swaps roles and repeats the exchange.
+```text
+sum ['default', 'tn.agents']
+default ['total']
+sample ['field_001', 'tn.agents']
+field_001 ['color']
+report.generated ['default', 'tn.agents']
+default ['report_html', 'request_digest']
+```
+
+The signature covers the group names, field hashes and ciphertext. A reader still needs an independent reason to trust the signer. The examples create temporary keys for each run. To read the values, run [addition](../examples/add.py) or [the local model](../tn-llama/README.md#local-example) while the applications hold those keys.
+
+## Signed replies
+
+In [the addition example](../examples/add.py), the input numbers carry their source references through addition. Releasing the total creates a new signed message. Its `tn.agents` group contains `source_lineage` for both input messages, the policies that apply to the result and the context in which it was released. The original sender checks the reply against the expected writer, input IDs and policies.
 
 For a filter, pass the calculation itself to `work.release`, as in [eligible balances](../tn-proto/python/examples/eligible_balances.py). TN can then track eligibility checks even for accounts left out of the sum. A call to `get()` returns ordinary Python data. Passing a total already calculated from plain numbers outside the workflow loses those source links.
 

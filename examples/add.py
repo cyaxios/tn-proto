@@ -1,5 +1,6 @@
 """Add two signed values. Verify the reply against both original messages."""
 
+import argparse
 from contextlib import contextmanager
 
 import tn
@@ -73,7 +74,7 @@ def add(work, first, second):
     return bytes(work.release({"total": total}))
 
 
-def exchange(sender, receiver, route):
+def exchange(sender, receiver):
     first, a = message(sender, 2, "left.md", "Return only the integer total.")
     second, b = message(sender, 3, "right.md", "Keep references to both inputs.")
     expected = {first.snapshot.id: a, second.snapshot.id: b}
@@ -90,11 +91,30 @@ def exchange(sender, receiver, route):
     result = sender.receive(reply, use=CHECK, groups=["default"], decide=verify)
     if result.get() != {"total": 5} or len(result.policies) != 2 or len(result.governance.sources) != 2:
         raise ValueError("Unexpected sum or missing input")
-    print(route, "total", result.get("total"), "sources", len(result.governance.sources),
-          "policies", len(result.policies))
+    return reply, result
+
+
+def display(route, result):
+    row = result.snapshot.envelope
+    print(route)
+    print("device_identity", row["device_identity"])
+    print("default fields", sorted(row["default"]["field_hashes"]))
+    for group in ("default", "tn.agents"):
+        print(f"{group}.ciphertext {row[group]['ciphertext'][-48:]}")
+    print("Verified total", result.get("total"))
+    print("Verified sources", len(result.governance.sources))
+    for rule in sorted(policy.get("consequences") for policy in result.policies):
+        print(rule)
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wire", action="store_true", help="Print only the signed replies as JSON lines.")
+    args = parser.parse_args()
     with applications() as (a, b):
-        exchange(a, b, "A -> B -> A")
-        exchange(b, a, "B -> A -> B")
+        for sender, receiver, route in [(a, b, "A -> B -> A"), (b, a, "B -> A -> B")]:
+            reply, result = exchange(sender, receiver)
+            if args.wire:
+                print(reply.decode("utf-8"))
+            else:
+                display(route, result)
