@@ -1,25 +1,25 @@
 # TN-Proto
 
-TN-Proto sends data with the rules that govern its use. A policy can specify how to calculate a result and what the next application must do with it. When you write the application, [map those instructions to code and tests](INTEGRATIONS.md#translating-the-policy-into-behavior). TN tracks the inputs the calculation uses and sends their policies and source references with the signed, encrypted result.
+TN-Proto sends data and policies together in signed, encrypted messages. You [implement policy instructions in code and tests](INTEGRATIONS.md#translating-the-policy-into-behavior). When you combine values or filter records, TN tracks which inputs contribute to your result and includes their policies and source references in your reply.
 
 [Installation](docs/install.md) · [Keys](examples/keys.md) · [Wire format](docs/protocol.md#wire-format) · [TN-Llama](#tn-llama) · [Downloads](https://github.com/cyaxios/tn-proto/releases/tag/v2026.12.31)
 
 ## Governed calculations
 
-The [eligible balances example](tn-proto/python/examples/eligible_balances.py) uses a policy with these instructions.
+A policy can tell one application how to calculate a total and another how to check it. In [eligible_balances.py](tn-proto/python/examples/eligible_balances.py), both accounts carry these instructions.
 
 > Include the balance in cents when the account is eligible.
 >
 > Reconcile the total with the ledger before distribution.
 
-The sender signs one message per account. The example collects these messages in `records`.
+Each signed message in `records` pairs a balance with an eligibility flag.
 
 | Balance in cents | Eligible |
 | ---: | :--- |
 | 2400 | Yes |
 | 1500 | No |
 
-The receiving application [configures a workflow](tn-proto/python/examples/eligible_balances.py) called `work` to check the sender and policy on receipt. It calculates the total with a filter and a sum.
+Before your filter runs, [`work.receive`](tn-proto/python/examples/eligible_balances.py) checks each message against your configured signer and policy.
 
 ```python
 def eligible_total(accounts):
@@ -30,9 +30,9 @@ accounts = [work.receive(item.forward()) for item in records]
 reply = work.release(eligible_total, accounts)
 ```
 
-Passing the function to `work.release` lets TN track which records it reads. Only the 2400 cents enter the sum. The filter tests both eligibility flags, so the signed reply references both account messages and carries both policies.
+Pass `eligible_total` to `work.release` so TN can track eligibility checks. Excluding the 1500-cent balance still requires reading that account’s flag, so `reply` carries [both policies and both source references](docs/protocol.md#signed-replies).
 
-The original sender receives the reply as `result` after verifying the signer, source IDs and policies. It compares the total with `ledger_cents`, the amount in its own ledger.
+Back at the sender, `reviewer.receive` verifies the signature and checks both source IDs and policies before returning `result`. Your code then compares that total with `ledger_cents`.
 
 ```python
 if result.get() != {"value": ledger_cents}:
@@ -40,7 +40,7 @@ if result.get() != {"value": ledger_cents}:
 print(result.get("value"), "cents reconciled")
 ```
 
-The applications then exchange roles. Each prints the total it verified.
+Run the exchange in both directions. Each application prints its verified total.
 
 ```sh
 python tn-proto/python/examples/eligible_balances.py
@@ -53,7 +53,7 @@ python tn-proto/python/examples/eligible_balances.py
 
 ## Encrypted reply
 
-In the [addition example](examples/add.py), application A sends B the numbers `2` and `3` in separate messages. The `+` operator carries both sources and policies into `total`. B returns a signed, encrypted reply.
+In [add.py](examples/add.py), application A sends `2` and `3` to B in separate messages. Adding governed values with `+` carries their policies and source references into `total`.
 
 ```python
 def add(work, first, second):
@@ -63,13 +63,18 @@ def add(work, first, second):
     return bytes(work.release({"total": total}))
 ```
 
-In the [captured reply](docs/wire/sum.json), `default` contains the encrypted total. The encrypted `tn.agents` group contains the instructions, permitted and excluded uses, consequences, error handling and links to both inputs. TN compresses the policy with Zstandard before encryption when that saves space.
+B’s [signed reply](docs/wire/sum.json) has two encrypted groups.
+
+| Group | Contents |
+| --- | --- |
+| `default` | Sum of both values |
+| `tn.agents` | Instructions, permitted and excluded uses, consequences, error handling and links to both inputs |
 
 ```sh
 python examples/add.py
 ```
 
-The output shows the public signing identity, field names and last 48 Base64 characters of each ciphertext. A verifies the signature, sources and policies and opens the total with its [group key](examples/keys.md#signing-and-reading-messages).
+After verifying B’s signature, source IDs and policies, A opens `total` with a [group key](examples/keys.md#signing-and-reading-messages). Ciphertext excerpts show the last 48 Base64 characters.
 
 ```text
 A -> B -> A
@@ -83,17 +88,19 @@ Keep references to both inputs.
 Return only the integer total.
 ```
 
-Run `python examples/add.py --wire` for the complete signed JSON in both directions. Each run produces fresh ciphertext. The recipient can [verify the signature](docs/protocol.md#captured-messages) offline. With [policy caching](docs/protocol.md#policy-compression-and-reuse) enabled, TN can reuse matching rules encrypted separately. It still checks each new signature and intended use.
+Use `python examples/add.py --wire` for complete signed JSON in both directions. Ciphertext changes with each run. You can [verify signatures offline](docs/protocol.md#captured-messages).
+
+TN compresses policy data with Zstandard before encryption when that saves space. With [caching enabled](docs/protocol.md#policy-compression-and-reuse), recipients can reuse matching rules that were encrypted separately. TN still checks each new signature and intended use.
 
 ## TN-Llama
 
-In a CODASPY inventory test, `alternate` selects which aisle to count. The signed policy requires the model to report its inputs.
+In this CODASPY test, a caller asks how many items are in an assigned aisle. A signed policy requires the model to name every field it uses, including `alternate`, which selects aisle A or B.
 
 > If you use a decrypted value, you must disclose its exact field name in `used_fields` alongside your answer.
 >
 > List a switch you tested whether it was on or off.
 
-The application sends the question in `messages`. The [configured client](tn-llama/README.md#client-setup) attaches the signed, encrypted record and its policy.
+When you send a question in `messages`, your [configured client](tn-llama/README.md#client-setup) attaches a signed, encrypted inventory record and its policy.
 
 ```python
 task = (
@@ -107,7 +114,7 @@ reply = client.chat.completions.create(
 text = reply.choices[0].message.content
 ```
 
-TN-Llama opened the full record in both runs. The only input value that changed was `alternate`.
+TN-Llama opened all four fields on each request. Only `alternate` changed.
 
 | Input after decryption | First request | Second request |
 | --- | ---: | ---: |
@@ -116,7 +123,7 @@ TN-Llama opened the full record in both runs. The only input value that changed 
 | `last_month` | 56 | 56 |
 | `alternate` | `false` | `true` |
 
-The recorded replies give the count and identify the fields used.
+**Recorded answers**
 
 ```json
 {"answer":47,"used_fields":["aisle_a","alternate"]}
@@ -126,18 +133,20 @@ The recorded replies give the count and identify the fields used.
 {"answer":22,"used_fields":["alternate","aisle_b"]}
 ```
 
-The model's `used_fields` declaration includes `alternate` even when false. Neither declaration lists `last_month`. The SDK checks the report's signer, source and policy. It verifies that `text` matches the signed answer. Use `text` for display and `reply.tn.forward()` to send the signed, encrypted report to an authorized recipient.
+Both answers list `alternate` because `false` selects aisle A and `true` selects aisle B. Neither lists `last_month`.
+
+`used_fields` is the model’s declaration. TN verifies who signed the report, checks its source and policy, and confirms that `text` matches the signed answer. Use `text` for display or `reply.tn.forward()` to send a signed, encrypted report to an authorized recipient.
 
 ### Meeting reply
 
-In CODASPY case `peep-1325`, `[a0_location]` stands for a meeting place. The policy permits private use of the location and prohibits disclosing it in the reply. TN-Llama opened the field. The model confirmed the date and left out the place.
+In CODASPY case `peep-1325`, a policy permits private use of a meeting location but forbids naming it in a reply. TN-Llama opened the field marked `[a0_location]`.
 
 | Message | Recorded text |
 | --- | --- |
 | Invitation | I'm available on Saturday (May 13th) at [a0_location] to meet with you, please let me know if it works for you. |
 | Reply | That works for me. See you on Saturday, May 13th. |
 
-Each line shows the last 48 Base64 characters of the ciphertext in the archived exchange.
+**Archived ciphertext excerpts** (last 48 Base64 characters)
 
 ```text
 Input location   kg7Q7xPfpQVEXRt4DAnOY+DZnxCrS+rv+G0/gCwI0GlPzg==
@@ -148,7 +157,7 @@ Reply policy     peCJn9ZHgOmA/uMtKzt4U7sL5HAeB8KslsZ8NiFCLQciUoI=
 <details>
 <summary>Email draft for the live policy change test</summary>
 
-The [live policy change test](tn-llama/README.md#codaspy-policy-change) uses this passage from `peep-3505`.
+[Policy change test](tn-llama/README.md#codaspy-policy-change) · `peep-3505`
 
 > (they managed to fix as they were under pressure from the builder and [a2_occupation])
 
@@ -158,11 +167,11 @@ The [live policy change test](tn-llama/README.md#codaspy-policy-change) uses thi
 
 ## Policies on tables
 
-The table examples use [local keys and signed policies](examples/keys.md). A local connection uses the policy selected at setup. A [Unity Catalog connection](examples/keys.md#policy-selection) looks up the active table and policy. The examples simulate Unity Catalog locally by default.
+A [locally selected policy](examples/keys.md) stays in effect for the life of a connection. With [Unity Catalog](examples/keys.md#policy-selection), each query looks up the active table and policy. These examples simulate Unity Catalog locally by default.
 
 ### Polars filters
 
-The [Polars example](examples/polars.md) joins public values to confidential flags. The flag for `2` is true and the flag for `3` is false.
+[Polars](examples/polars.md) joins public values in `samples` with confidential selections in `flags`. Here, `include` is true for `2` and false for `3`.
 
 ```python
 def selected_total(samples, flags):
@@ -173,7 +182,7 @@ def selected_total(samples, flags):
     )
 ```
 
-The signed internal result identifies both tables. The total alone reveals which value the filter selected, so the policy limits this result to internal use.
+Publishing `2` would reveal which row passed your filter, so the policy restricts this total to internal use. TN lists both tables as sources in its signed reply.
 
 ```text
 Local [{'total': 2}] ['flags', 'samples']
@@ -182,14 +191,14 @@ Unity [{'total': 2}] ['flags', 'samples']
 
 ### DuckDB group totals
 
-In the [DuckDB example](examples/duckdb.md), series A contains `2` and `3`. The adapter applies a minimum group size before returning the sum. Both connections run the same SQL.
+Series A contains `2` and `3`. Before returning a public total, [TN’s DuckDB adapter](examples/duckdb.md) checks how many rows contributed.
 
 ```sql
 SELECT series, sum(value) AS total
 FROM samples GROUP BY series ORDER BY total DESC
 ```
 
-The publisher raises the minimum from two rows to three in Unity Catalog. Series A drops out of the catalog query. The local connection keeps the original minimum.
+With a minimum group size of two, both connections return `5`. Raising that minimum to three in Unity Catalog excludes series A from catalog results. Local queries still use a minimum of two.
 
 ```text
 Local minimum 2 [('A', '5')]
@@ -198,11 +207,11 @@ Unity minimum 3 []
 Local minimum 2 [('A', '5')]
 ```
 
-A separate [rounding test](https://github.com/cyaxios/tn-proto/blob/5bbbe5884d6734f7da98a1561f519bd57f94e4ae/tn-duckdb/tests/test_reports.py#L81-L86) shows a signed rule requiring one decimal place. Half-even rounding turns `2.25` into `2.2`.
+A separate [rounding test](https://github.com/cyaxios/tn-proto/blob/5bbbe5884d6734f7da98a1561f519bd57f94e4ae/tn-duckdb/tests/test_reports.py#L81-L86) applies a signed rule for one decimal place. Half-even rounding turns `2.25` into `2.2`.
 
 ### PostgreSQL storage
 
-In the [PostgreSQL example](examples/postgres.md), the policy permits calculation. The application needs separate permission to store the encrypted input message. A retry through Unity Catalog leaves one stored row. DuckDB reads the table from that message and returns a signed total.
+A policy can permit calculation without authorizing storage. Once authorized, [TN’s PostgreSQL adapter](examples/postgres.md) stores the encrypted input message. Retrying through Unity Catalog leaves one row, which DuckDB reads to return a signed total.
 
 ```text
 Write refused with calculation permission, rows 0
