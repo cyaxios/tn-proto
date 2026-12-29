@@ -35,7 +35,7 @@ Start at each HTTP request or response, prompt, database query, file, queue, cac
 | Source | Ordinary data to trace | Path for continued governed use |
 | --- | --- | --- |
 | TN object | `get()`, `data`, `groups`, inspection results | Keep the admitted object or publish a linked result. |
-| TN-Llama | `output_text`, `choices[0].message.content` | Use the admitted report in `raw.http_response.extensions["tn"]` with `with_raw_response`. Keep private fields out of prompts. |
+| TN-Llama | `output_text`, `choices[0].message.content` | Keep the verified report in `reply.tn`. Use `reply.tn.forward()` to send its signed bytes to an authorized recipient. Keep private fields out of prompts. |
 | TN DuckDB | `result.fetchall()` | Send `bytes(result)` to its approved audience. |
 | TN Polars | The table from `evaluate_release()` | Use `release_tn()` for a governed report. |
 | TN PostgreSQL and Supabase | Query results and display strings | Store sealed publications through `Postgres.store`. Use the governed result for onward transfer. |

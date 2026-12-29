@@ -32,7 +32,7 @@ When a report includes only eligible accounts, changing an eligibility flag chan
 | `catalog.resolve(session, datasets, use)` | Checks the active Unity assignment, issuer and eligible use. Verifies the sealed source against the signed edition. |
 | `con.sql(query)` | Checks the signed metric for each table before DuckDB receives rows. Applies the strictest public minimum, key checks, rounding and credits. |
 | `frame.release_tn(...)` | Evaluates the policies of output and selection columns, including filters and join keys. Preserves the signed sources. |
-| `client.responses.create(...)` | TN-Llama checks the requested sections, tools and attribution. The client verifies the signed request digest and projects the approved report text. |
+| `client.responses.create(...)` | TN-Llama checks the requested sections, tools and attribution. The client checks the signed request digest. `reply.output_text` holds the approved text and `reply.tn` holds the verified report for onward use. |
 | `ledger.apply(request)` | Checks lookup and storage separately and reconciles the saved request, row and receipt before commit. |
 
 Each adapter uses TN's local Rust evaluator. The approved rules describe the actions the adapter can perform. An unsupported parameter, missing action or evaluation error stops that operation. A configured Unity connection looks up the current assignment. Evaluating a rule alone never fetches data.

@@ -242,9 +242,12 @@ def test_configured_receipt_keeps_exact_dataset_selection(workflow, bound):
     if bound:
         session.configure_release(use=approved_use(), to="analytics", object_type="market.prices", decide=lambda _: True)
         work = session.workflow(receive="portfolio_analysis", release="portfolio_analysis")
-        receive_selected = lambda source, selection: work.receive(source, selection=selection)
-    else:
-        receive_selected = lambda source, selection: session.receive(source, purpose="portfolio_analysis", selection=selection)
+
+    def receive_selected(source, selection):
+        if bound:
+            return work.receive(source, selection=selection)
+        return session.receive(source, purpose="portfolio_analysis", selection=selection)
+
     received = receive_selected(source, selection)
     assert received.dataset_bindings == [selection.binding]
     assert len(calls) == 1
@@ -383,6 +386,25 @@ def _openai_exchange(workflow, monkeypatch, *, with_tool=False):
     return config, calls, reply
 
 
+def _check_model_report(result, release):
+    import json
+
+    assert result.tn.snapshot.id == result.id == release["output_object_id"]
+    assert result.tn.forward() == release["output_object"].encode()
+    assert release["source_object_id"] in {s.object_id for s in result.tn.governance.sources}
+    assert result.tn.policies
+    assert "tn" not in result.model_dump()
+    assert "tn" not in result.model_extra
+    assert "_report" not in result.__dict__
+    assert "tn" not in json.loads(result.model_dump_json())
+    assert all(item is not result.tn for item in dict(result).values())
+    for rendered in (repr(result), result.model_dump_json(), str(dict(result))):
+        assert result.tn.get("request_digest") not in rendered
+        assert result.tn.snapshot.envelope["default"]["ciphertext"] not in rendered
+    with pytest.raises((AttributeError, ValueError)):
+        result.tn = None
+
+
 def test_openai_text_endpoints_verify_the_same_signed_request(workflow, monkeypatch):
     config, calls, reply = _openai_exchange(workflow, monkeypatch, with_tool=True)
     import openai
@@ -396,20 +418,30 @@ def test_openai_text_endpoints_verify_the_same_signed_request(workflow, monkeypa
         )
         response = client.responses.create(model="local", input=prompt, store=False)
         raw = client.completions.with_raw_response.create(model="local", prompt=prompt)
+        text = client.completions.create(model="local", prompt=prompt)
+        for result in (chat, response, text):
+            _check_model_report(result, reply)
+        assert raw.parse().tn is raw.http_response.extensions["tn"]
         assert raw.http_response.extensions["tn"].snapshot.id == reply["output_object_id"]
         assert raw.parse().choices[0].text == response.output_text == "The total is 100."
         assert chat.choices[0].message.content == response.output_text
         assert chat.tn_output_object_id == response.tn_output_object_id == reply["output_object_id"]
         assert chat.id == response.id == reply["output_object_id"]
         assert chat.tn_source_object_id == config["reader"].expected_source.id
-    assert len(calls) == 3 and calls[0] == calls[1] == calls[2]
+        chat.choices[0].message.content = "Edited answer"
+        with pytest.raises(ValueError, match="text differs"):
+            _ = chat.tn
+        response.tn_source_object_id = "other"
+        with pytest.raises(ValueError, match="source differs"):
+            _ = response.tn
+    assert len(calls) == 4 and all(body == calls[0] for body in calls)
     assert calls[0]["tn_object"] == config["reader"].expected_source.wire
     assert calls[0]["messages"] == [{"role": "user", "content": prompt}]
 
 
 def test_openai_async_admits_text_without_tool_evidence(workflow, monkeypatch):
     import asyncio
-    config, calls, _ = _openai_exchange(workflow, monkeypatch)
+    config, calls, reply = _openai_exchange(workflow, monkeypatch)
     from tn_llama_client.openai import AsyncOpenAI
 
     async def exercise():
@@ -419,10 +451,109 @@ def test_openai_async_admits_text_without_tool_evidence(workflow, monkeypatch):
             chat = await client.chat.completions.create(
                 model="local", messages=[{"role": "user", "content": "Explain the total."}],
             )
+            text = await client.completions.create(model="local", prompt=part["text"])
+            for item in (chat, result, text):
+                _check_model_report(item, reply)
             assert result.output_text == chat.choices[0].message.content == "The total is 100."
 
     asyncio.run(exercise())
-    assert len(calls) == 2 and calls[0] == calls[1]
+    assert len(calls) == 3 and calls[0] == calls[1] == calls[2]
+
+
+def test_openai_copies_and_modified_ids_do_not_claim_a_signed_reply(workflow, monkeypatch):
+    import copy
+    import pickle
+
+    config, _, _ = _openai_exchange(workflow, monkeypatch)
+    from tn_llama_client.openai import OpenAI
+
+    with OpenAI(**config) as client:
+        reply = client.with_options(timeout=20).responses.create(model="local", input="Explain the total.")
+    packed = pickle.dumps(reply)
+    assert reply.tn.get("request_digest").encode() not in packed
+    for duplicate in (copy.copy(reply), copy.deepcopy(reply), pickle.loads(packed),
+                      reply.model_copy(update={"id": "changed"})):
+        with pytest.raises(ValueError, match="original reply"):
+            _ = duplicate.tn
+    assert reply.tn.snapshot.id == reply.id
+    reply.id = "changed"
+    with pytest.raises(ValueError, match="matching TN report"):
+        _ = reply.tn
+
+
+def test_openai_structured_parsers_cannot_drop_the_report(workflow, monkeypatch):
+    config, calls, _ = _openai_exchange(workflow, monkeypatch)
+    from tn_llama_client.openai import OpenAI
+
+    with OpenAI(**config) as client:
+        with pytest.raises(ValueError, match="create"):
+            client.chat.completions.parse(
+                model="local", messages=[{"role": "user", "content": "Explain the total."}],
+            )
+        with pytest.raises(ValueError, match="create"):
+            client.responses.parse(model="local", input="Explain the total.")
+    assert calls == []
+
+
+def test_openai_concurrent_replies_keep_their_own_signed_reports(workflow, monkeypatch):
+    import asyncio
+
+    config, _, first = _openai_exchange(workflow, monkeypatch)
+    import httpx
+    from tn_llama_client.openai import AsyncOpenAI
+
+    _, other, _, _ = _model_exchange(workflow, False, True, {"report_html": "A separate answer."})
+    second = dict(first, output_object_id=other.output_object.id, output_object=other.output_object.wire)
+
+    async def exercise():
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def send(_transport, request):
+            if not started.is_set():
+                started.set()
+                await finish.wait()
+                return httpx.Response(200, json=first)
+            finish.set()
+            return httpx.Response(200, json=second)
+
+        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+        async with AsyncOpenAI(**config) as client:
+            async def ask():
+                return await client.responses.create(model="local", input="Explain the total.")
+
+            return await asyncio.wait_for(asyncio.gather(ask(), ask()), timeout=15)
+
+    earlier, later = asyncio.run(exercise())
+    assert earlier.tn.snapshot.id != later.tn.snapshot.id
+    for result, release in ((earlier, first), (later, second)):
+        _check_model_report(result, release)
+        assert result.tn.get("report_html") == result.output_text
+
+
+@pytest.mark.parametrize("fault", ["missing", "wrong_id", "invalid"])
+def test_openai_requires_the_report_on_this_response(workflow, monkeypatch, fault):
+    config, _, _ = _openai_exchange(workflow, monkeypatch)
+    from tn_llama_client._openai_transport import Binding
+    from tn_llama_client.openai import OpenAI
+
+    original = Binding.admit
+
+    def admit(self, *args):
+        response = original(self, *args)
+        if fault == "missing":
+            response.extensions.clear()
+        elif fault == "invalid":
+            response.extensions["tn"] = object()
+        else:
+            import httpx
+            body = dict(response.json(), id="unrelated")
+            response = httpx.Response(200, json=body, extensions=response.extensions)
+        return response
+
+    monkeypatch.setattr(Binding, "admit", admit)
+    with OpenAI(**config) as client, pytest.raises(ValueError, match="matching TN report"):
+        client.responses.create(model="local", input="Explain the total.")
 
 
 def test_openai_refuses_unsupported_requests_before_transport(workflow, monkeypatch):

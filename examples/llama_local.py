@@ -17,6 +17,7 @@ from tn._native.btn import PublisherState
 from tn.signing import DeviceKey
 from tn_llama_client import NativeOutputReader
 
+SAMPLE_COLOR = "blue"
 SCOPE = "color"
 DESTINATION = "display"
 PUBLISH = tn.UseContext("palette", SCOPE, "publish")
@@ -28,7 +29,7 @@ schema: tn-agents-policy@v1
 ---
 ## sample
 ### instruction
-Call decrypt_value to read field_001. Submit its color name as plain text. Use only tool calls.
+Read field_001 using decrypt_value. Submit the color value as one word with emit_governed_record. Call exactly one tool per turn. Return no prose.
 ### use_for
 Reading a color for the display.
 ### do_not_use_for
@@ -107,7 +108,7 @@ def publish(session, root):
     revision = tn.PolicyRevision.from_opened(record(draft, "policy_revision"))
     dag.admit(revision, lambda item, _: item.writer == session.did)
     policy = dag.select(revision.id, SCOPE, lambda item: item.writer == session.did)
-    groups = {"field_001": {"color": "blue"}}
+    groups = {"field_001": {"color": SAMPLE_COLOR}}
     sample = session.seal(session.draft("sample", governance=policy).group("field_001", groups["field_001"]))
     edition = tn.DatasetEditionDraft(
         SCOPE, "colors", sample, ["field_001"], [tn.ContractBinding(revision.id, SCOPE)],

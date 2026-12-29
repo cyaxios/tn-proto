@@ -171,8 +171,11 @@ class _Reviewer:
             if node.attr in _METADATA:
                 return _EMPTY
             return _mark(node, "expression", "working field")
-        if _has(base, "model") and node.attr in {"output_text", "content", "text"}:
-            return _mark(node, "plain", "model text")
+        if _has(base, "model"):
+            if node.attr == "tn":
+                return _mark(node, "record", "admitted TN report")
+            if node.attr in {"output_text", "content", "text"}:
+                return _mark(node, "plain", "model text")
         if _has(base, "expression") and node.attr in {"policies", "sources", "dataset_bindings"}:
             return _EMPTY
         return base

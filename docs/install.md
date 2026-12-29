@@ -53,7 +53,7 @@ python -m pip install -c https://github.com/cyaxios/tn-proto/releases/download/v
 python tn-proto/python/examples/polars_guide/governed.py
 ```
 
-Install `"tn-polars[cards,delta]==2026.12.31"` for release cards and Delta Lake. The model client connects to an existing server. To host one, use a platform archive and supply the model, keys and [runtime configuration](../tn-llama/README.md#cpu-server).
+Install `"tn-polars[cards,delta]==2026.12.31"` for release cards and Delta Lake. For [the local chat example](../tn-llama/README.md#local-example) and `reply.tn`, install the client from this checkout with `python -m pip install "./tn-llama[openai]"` in the active environment. The model client connects to an existing server. To host one, use a platform archive and supply the model, keys and [runtime configuration](../tn-llama/README.md#cpu-server).
 
 ## Offline installations
 

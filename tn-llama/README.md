@@ -1,61 +1,95 @@
 # TN-Llama
 
-TN-Llama runs a model against a signed TN message. The public instruction tells the model what to do. The client sends the encrypted fields and their policies in a separate part of the same request. TN-Llama checks the requested use, destination and fields before the model can read a value.
+An application can ask “What color is the sample?” with a [Chat Completions or Responses call](#chat-completions-and-responses). The TN-Llama client attaches the encrypted sample to the question. The answer comes back in a signed report that identifies the sample and carries its policy.
 
 ## Local example
 
-[Install the adapters](../docs/install.md#adapter-installation) and extract the [CPU server](https://github.com/cyaxios/tn-proto/releases/tag/v2026.12.31) for your platform. Run [the chat example](../examples/llama_chat.py) from the repository root with the path to that executable and a trusted GGUF model that supports tool calls. The captured run used Qwen3.5-0.8B Q8_0.
+From the repository root, install the client in an [active environment](../docs/install.md#python-packages). Install from this checkout to access the signed report as `reply.tn`.
+
+```sh
+python -m pip install "./tn-llama[openai]"
+```
+
+Extract the [CPU server](https://github.com/cyaxios/tn-proto/releases/tag/v2026.12.31) for your platform. Run [the example](../examples/llama_chat.py) with the executable and a trusted GGUF model that supports tool calls. TN-Llama checks the policy before the model can read the color. This run used Qwen3.5-0.8B Q8_0.
 
 ```sh
 python examples/llama_chat.py /path/to/bin/tn-llama /path/to/model.gguf
 ```
 
-On Windows, use the path to `bin/tn-llama.exe`. The [local setup](../examples/llama_local.py) creates temporary keys and signs a catalog entry that links the sample to its policy. It starts the server on loopback and closes it after the call.
+On Windows, use `bin/tn-llama.exe`. The [setup code](../examples/llama_local.py) creates temporary keys, signs the sample `{"color": "blue"}` and signs a record that tells the server which policy applies to the sample. It starts a local server and closes it after the call.
 
-The signed sample contains `{"color": "blue"}` in the `field_001` group. Its policy tells the model to request that group through `decrypt_value` and submit the color for display. The server checks that request. The report retains the sample's policy and source reference.
-
-The example prints the last 48 Base64 characters of each encrypted group. The first comes from the input. The next two come from the report. The last line shows the text the client extracts from the verified report.
+The [policy](../examples/llama_local.py) permits “Reading a color for the display.” It requires the model to submit the color as one word. TN verifies the signed report. The example then compares the answer with `blue` before displaying or forwarding it. The first line shows part of the encrypted input. The next two show the encrypted report and its policy. Each excerpt contains the last 48 Base64 characters.
 
 ```text
-field_001.ciphertext ACDvYm3DJDIJwCwYk+YxBHr8sh71uQRrcRLj6qFJWTfdmQ==
-default.ciphertext 5xt1tjLLaEOMFU6sNk919s/pYm7fruV4WcVG4VpfaUUBBT8=
-tn.agents.ciphertext LSyF0ix2HZzzvMta9yA3aPSmtwqKElg/S+OcSCXSxDgFlaGm
+Encrypted input ACAWaKvPKH5HGH0GoOJRocbBp6rJo6Z/JkFhiZ/9tbPFDw==
+Encrypted report cErn+XOly5uf5iSIQyUmo5KfIAfPI++iYzyQ/AMI+HCn6So=
+Encrypted policy y6EEc9TDNzA8SHZoRjY2r/FXJy6GlKqdTQZBuqy7tyuwohvW
 Report text blue
 ```
 
-Append `--wire` to print the complete signed report. The [captured report](../docs/wire/report.json) can be verified without the temporary keys. Opening the fields requires those keys.
+Append `--wire` to print the full signed report as JSON. [Verify the captured messages](../docs/protocol.md#captured-messages) without a model.
 
-The signature identifies the writer. The example checks the answer's format separately before printing the text or forwarding the report. A model that returns a label such as `field_001:blue` fails that check. A model that writes prose instead of making the required tool call can receive `tn_model_prose_not_allowed` from the server.
+## Client setup
+
+The application gives the client a reader ([`tn_llama_client.NativeOutputReader`](python/tn_llama_client/clients.py)) for each signed input. It configures the reader with the recipient's TN session and keys, the signed input, its policy record and the identity trusted to sign reports. The client sends the encrypted sample from the reader. The reader verifies the reply.
+
+In this example, [`local_reader`](../examples/llama_local.py) configures the reader, starts the server and returns the reader, server address and API key.
 
 ## Chat Completions and Responses
 
-With a [configured client](#client-setup), request text for display with Chat Completions.
+Run this from the repository root with the executable and model paths from the local example. The client expects `model="tn-llama"` by default. The question goes in `messages`. The client attaches the signed sample separately.
 
 ```python
-prompt = "Read field_001 and submit the color as one word. Call exactly one tool and return no prose."
-reply = client.chat.completions.create(
-    model="local",
-    messages=[{"role": "user", "content": prompt}],
-)
-text = reply.choices[0].message.content
+from pathlib import Path
+from examples.llama_local import local_reader
+from tn_llama_client.openai import OpenAI
+
+server = Path("/path/to/bin/tn-llama").resolve()
+model = Path("/path/to/model.gguf").resolve()
+question = "What color is the sample? Answer in one word."
+
+with local_reader(server, model) as (reader, url, key):
+    with OpenAI(reader=reader, base_url=url, api_key=key) as client:
+        reply = client.chat.completions.create(
+            model="tn-llama", messages=[{"role": "user", "content": question}],
+        )
+        text = reply.choices[0].message.content
 ```
 
-The same client accepts a Responses call. Both methods return text from a verified report.
+For the Responses API, replace the call and text extraction inside the same client block.
 
 ```python
-reply = client.responses.create(model="local", input=prompt)
+reply = client.responses.create(model="tn-llama", input=question)
 text = reply.output_text
 ```
 
+## Signed results
+
+The client verifies the server's signature and checks that the report belongs to this request. It checks the source and policy, then matches the reply's ID, source ID and answer text to the signed report.
+
+`text` is the answer for display. For each supported call, the TN client keeps the [verified report](../docs/wire/report.json) in `reply.tn`. For an authorized recipient, send the original signed bytes.
+
+```python
+wire = reply.tn.forward()
+```
+
+Use the original reply to access the report. Copying the SDK response or exporting it to JSON leaves out the signed message.
+
+## Recipient configuration
+
+The server has keys to read the input. The application has separate keys to read the report. Its reader checks the report's source, policy, signer, purpose and destination before opening the answer.
+
+For an existing server, set `TN_LLAMA_URL` and `TN_LLAMA_KEY` in place of the explicit `base_url` and `api_key` arguments. The client reads `TN_LLAMA_MODEL` to override the default model name. Use the same name in `create()`. For asynchronous requests use `AsyncOpenAI` and await `create`.
+
 ## CPU server
 
-The API key authenticates the HTTP request. The signed input also needs a TN reader that can open the approved groups and a separate writer that can sign the report. Use the [platform archive](https://github.com/cyaxios/tn-proto/releases/tag/v2026.12.31) and your deployment's approved GGUF model, private API key file and runtime configuration.
+The API key authenticates the HTTP request. The server needs keys to open the permitted input fields and a separate signing key for reports. Use the [platform archive](https://github.com/cyaxios/tn-proto/releases/tag/v2026.12.31) and your deployment's approved GGUF model, private API key file and runtime configuration.
 
-- In [`runtime.json`](https://github.com/cyaxios/tn-proto/blob/v2026.12.31/tn-llama/crates/tn-runtime/src/config.rs#L52), use version `tn.llama.runtime.v2`, the model's approved SHA-256 hex digest in `model_sha256`, and absolute paths for the separate input and output keys, audit file and trace directory.
-- [`governed_objects`](https://github.com/cyaxios/tn-proto/blob/v2026.12.31/tn-llama/crates/tn-runtime/src/governed_input.rs#L43) identifies the trusted writers, metadata store, intended use and destinations. The [report contract](https://github.com/cyaxios/tn-proto/blob/v2026.12.31/tn-llama/crates/tn-runtime/src/contract.rs#L7) must match the operation and specify the permitted output.
+- In [`runtime.json`](https://github.com/cyaxios/tn-proto/blob/v2026.12.31/tn-llama/crates/tn-runtime/src/config.rs#L52), use version `tn.llama.runtime.v2`, the model's approved SHA-256 hex digest in `model_sha256`, and absolute paths for the keys and logs. The [example configuration](../examples/llama_local.py) sets `input_index_key_path` and `output_index_key_path` for the two index keys, `audit_path` for the audit file and `raw_trace_dir` for the trace directory.
+- In `runtime.json`, [`governed_objects`](https://github.com/cyaxios/tn-proto/blob/v2026.12.31/tn-llama/crates/tn-runtime/src/governed_input.rs#L43) lists trusted writers, the intended use and destinations. Its `metadata_store_path` points to the file that holds the signed records that link each input to a policy. The [`report_contract` setting](https://github.com/cyaxios/tn-proto/blob/v2026.12.31/tn-llama/crates/tn-runtime/src/contract.rs#L7) specifies the allowed input fields, operation and permitted output.
 - Match `max_active_sessions` to `--parallel`. This example uses one slot. The key file holds one approved API key per line.
 
-From the extracted folder on Linux or macOS, run the server with prompt reuse disabled.
+The server requires prompt reuse to be disabled. From the extracted folder on Linux or macOS, run the server with these settings.
 
 ```sh
 export TN_LLAMA_CONFIG="$PWD/runtime.json"
@@ -75,68 +109,6 @@ $env:TN_LLAMA_CONFIG = (Resolve-Path ./runtime.json).Path
 
 Once the model loads, `GET http://127.0.0.1:8080/health` returns `{"status":"ok"}`. If the server reports `TN governed startup profile is not satisfied`, check the API key file and the cache and UI flags. This check runs before the server reads `runtime.json`.
 
-## Client setup
-
-Install the TN-Llama client and the OpenAI SDK in the [active environment](../docs/install.md#python-packages).
-
-```sh
-python -m pip install -c https://github.com/cyaxios/tn-proto/releases/download/v2026.12.31/tn-adapters-2026.12.31.txt "tn-llama-client[openai]"
-```
-
-For an offline installation, use `./install.sh` on Linux or macOS or `./install.ps1` on Windows from the extracted archive. Both create `.venv` with the client and SDK.
-
-Set `TN_LLAMA_URL` to `http://127.0.0.1:8080` for the local server and supply `TN_LLAMA_KEY` through your secret store. You can also pass `base_url` and `api_key` explicitly. The model alias `local` identifies the loaded deployment. When the client omits `model`, it uses `TN_LLAMA_MODEL` or defaults to `tn-llama`.
-
-Bind the [recipient reader](#recipient-configuration) to the client once for this signed input.
-
-```python
-from tn_llama_client.openai import OpenAI
-
-client = OpenAI(reader=reader, model="local")
-```
-
-[The application example](https://github.com/cyaxios/tn-proto/blob/v2026.12.31/tn-proto/python/examples/model_chat.py) passes this client to ordinary Python functions. Reuse it for questions about the same source. Close it with `client.close()` or a `with` block. For asynchronous applications, construct `AsyncOpenAI` with the same arguments and await the SDK call.
-
-## Recipient configuration
-
-In the [local setup](../examples/llama_local.py), `palette` signs the sample and `display` has the keys to read the report. The signed catalog entry identifies the policy revision for this sample. The reader checks the report against that revision, the original input, the configured use and the server's signing identity.
-
-```python
-from tn_llama_client import NativeOutputReader
-
-reader = NativeOutputReader(
-    display,
-    expected_source=source,
-    expected_source_view=palette.governance(source),
-    expected_writer=writer,
-    carried_policy=True,
-    release_use=MODEL,
-    use=READ,
-    destination=DESTINATION,
-    catalog=catalog,
-    policy_dag=dag,
-    decide=lambda ctx: ctx.use_context == READ and ctx.object_type == "report.generated",
-)
-```
-
-The TN-Llama server receives the signed input, the public instruction, the intended use and the destination through `/v1/tn/chat/completions`. The server signs the request digest inside its encrypted report. The client checks the signature, source links, policies, expected use, destination and configured tool evidence. It checks the digest against this request before returning the report text. A missing or mismatched digest fails verification.
-
-The server evaluates the signed destination limits before the first model turn. Before opening the fields, it matches the selected sections against the deployment's rules. The server enforces any required tools, attribution and source propagation. The client checks which response field may receive `report_html`. Both use the shared Rust evaluator locally.
-
-For native HTTP submissions, use HTTPS outside loopback. The native client defaults to a 600-second socket timeout and a 512 MiB response limit. Set `timeout` and `max_response_bytes` on `GovernedLlamaClient` to adjust them.
-
-## Signed results
-
-The SDK returns ordinary text. To continue governed processing, keep the admitted TN object from the same call.
-
-```python
-raw = client.responses.with_raw_response.create(model="local", input=prompt)
-report = raw.http_response.extensions["tn"]
-text = raw.parse().output_text
-```
-
-`report.snapshot` is the signed publication. `reply.tn_source_object_id` and `reply.tn_output_object_id` identify the input and output. The text is the exact `report_html` field, which can contain markup or JSON according to the report contract.
-
 ## Supported requests
 
-The adapter uses the official OpenAI Python client. Chat Completions, Responses and text Completions each accept one user text instruction. The client waits for the signed report. Streaming, conversations, generation controls, caller-defined tools and other HTTP endpoints fail locally. The server controls its own tools. The adapter disables retries by default. Catch `openai.APIStatusError` and inspect `exc.code` for the TN denial code. Use HTTPS for remote deployments. Loopback HTTP supports local tests.
+The adapter uses the official OpenAI Python client. Chat Completions, Responses and text Completions each accept one user text instruction. The client waits for the signed report. Structured output parsers, streaming, conversations, generation controls, caller-defined tools and other HTTP endpoints fail locally. The server controls its own tools. The adapter disables retries by default. If the request fails with `openai.APIStatusError`, inspect [`exc.code`](python/tn_llama_client/_openai_transport.py). For example, `tn_verification_failed` means the client could not verify the signed report. Use HTTPS for remote deployments. Loopback HTTP supports local tests.

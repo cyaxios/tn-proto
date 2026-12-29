@@ -29,6 +29,18 @@ def test_llama_text_sent_to_another_service(call, field):
     """, 6)
 
 
+def test_llama_report_distinguishes_forwarding_from_exported_text():
+    setup = """
+        from tn_llama_client.openai import OpenAI
+        import httpx
+        client = OpenAI(reader=reader, model="local")
+        reply = client.chat.completions.create(model="local", messages=messages)
+        report = reply.tn
+    """
+    assert review(dedent(setup) + "httpx.post(url, content=report.forward())") == []
+    check_boundary(dedent(setup) + 'httpx.post(url, data=report.get("report_html"))', 6)
+
+
 def test_llama_raw_response_keeps_the_signed_publication():
     source = """
         from tn_llama_client.openai import OpenAI

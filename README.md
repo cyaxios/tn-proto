@@ -27,14 +27,14 @@ Withhold the result.
 
 </details>
 
-The [`message` function](examples/add.py) places each quoted requirement under `consequences` and calls `sender.create` to encrypt and sign the input.
+The [key setup](examples/keys.md) gives A (`sender`) and B (`receiver`) separate signing identities. The example's [`message` function](examples/add.py) builds the policies in memory under the names `left.md` and `right.md`. It puts each quoted requirement under `consequences` and returns the signed, encrypted input and its policy.
 
 ```python
 first, a = message(sender, 2, "left.md", "Return only the integer total.")
 second, b = message(sender, 3, "right.md", "Keep references to both inputs.")
 ```
 
-Both applications run in one process. The example configures B's workflow with the input IDs and expected policies, `a` and `b`. A sends the signed bytes using `forward()`.
+The example's [`configure` function](examples/add.py) sets up B's workflow with each input's signed ID (`snapshot.id`) and its expected policy (`a` or `b`). A sends the signed bytes using `forward()`.
 
 ```python
 expected = {first.snapshot.id: a, second.snapshot.id: b}
@@ -42,7 +42,7 @@ work = configure(receiver, sender, expected)
 reply = add(work, first.forward(), second.forward())
 ```
 
-Each input stores its value in an encrypted group called `default`. On `receive`, TN verifies the signature and runs B's check for the expected writer and policy. TN then opens `default` with its [group key](examples/keys.md).
+A group contains fields that TN encrypts together. Each input has a `default` group containing the number. On `receive`, TN verifies the signature and runs B's check for A's identity and the expected policy. TN then opens `default` with its [group key](examples/keys.md).
 
 ```python
 def add(work, first, second):
@@ -52,17 +52,17 @@ def add(work, first, second):
     return bytes(work.release({"total": total}))
 ```
 
-The addition carries both source references and policies into `total`. On `release`, B's [reply check](examples/add.py) requires both references and a single integer field named `total`. TN then encrypts and signs the reply. If B includes `left.value` as another field, `release` raises `tn.UseDenied`.
+Both values carry their policies and source references into `total` when added. On `release`, B's [reply check](examples/add.py) requires both references and a single integer field named `total`. TN encrypts and signs the reply with both policies. If B includes `left.value` as another field, `release` raises `tn.UseDenied`.
 
 ## Encrypted reply
 
-The [signed JSON reply](docs/wire/sum.json) has two encrypted groups. `default` holds the total. `tn.agents` holds the instructions, permitted and excluded uses, consequences, error handling and links to both inputs. TN compresses governance with Zstandard when that saves space, then encrypts it. The writer, group names and field names remain visible.
+The [signed JSON reply](docs/wire/sum.json) has two encrypted groups. `default` holds the total. `tn.agents` holds the instructions, permitted and excluded uses, consequences, error handling and links to both inputs. TN uses Zstandard to compress this policy information before encryption when that saves space. The writer, group names and field names remain visible.
 
 ```sh
 python examples/add.py
 ```
 
-A checks B's signature, the input IDs and both policies before reading the total. The example prints the signer, field names and last 48 Base64 characters of each ciphertext, then the verified result and requirements.
+A checks B's signature, the input IDs and both policies before reading the total. The example prints the signer's public identity (`device_identity`), field names and last 48 Base64 characters of each ciphertext, then the verified result and requirements.
 
 ```text
 A -> B -> A
@@ -76,53 +76,47 @@ Keep references to both inputs.
 Return only the integer total.
 ```
 
-The second run reverses the direction to `B -> A -> B`. Each run produces fresh ciphertext. Run `python examples/add.py --wire` for both complete signed replies. [Inspect a captured reply](docs/protocol.md#captured-messages) without the original keys.
+The second run reverses the direction to `B -> A -> B`. Each run produces fresh ciphertext. Run `python examples/add.py --wire` for both complete signed replies. [Verify a captured reply's signature](docs/protocol.md#captured-messages) without the decryption keys.
 
-A recipient can check the enclosed policies without a network request. With [split governance and caching](docs/protocol.md#policy-compression-and-reuse), TN can reuse matching verified rules without decrypting or decompressing them again. TN still checks each new signature and intended use.
+A recipient can check the enclosed policies without a network request. When the sender [encrypts reusable rules separately](docs/protocol.md#policy-compression-and-reuse), a recipient with caching enabled can reuse verified rules without decrypting or decompressing them again. TN still checks each new signature and intended use.
 
 ## TN-Llama
 
-TN-Llama runs a model on data supplied in a signed TN message. This chat request carries an encrypted [color sample](docs/wire/swatch.json). The public prompt names the group, `field_001`, that contains the encrypted color. The [local example](examples/llama_chat.py) starts the server and supplies its URL and API key. It [configures `reader`](tn-llama/README.md#recipient-configuration) with the sample, the expected report signer and the permitted use.
+The [local example](tn-llama/README.md#local-example) signs the sample `{"color": "blue"}`. Its policy permits reading the color for display and requires a one-word answer.
 
-Use `with_raw_response` to keep the signed report alongside the text from the same Chat Completions call.
+The [client setup](tn-llama/README.md#client-setup) gives `client` the signed sample and the identity it trusts to sign the answer. The client sends the [encrypted sample](docs/wire/swatch.json) separately from the question. The client uses `tn-llama` as the default name for the loaded model.
 
 ```python
-from tn_llama_client.openai import OpenAI
-
-with OpenAI(reader=reader, base_url=url, api_key=key, model="local") as client:
-    prompt = "Read field_001 and submit the color as one word. Call exactly one tool and return no prose."
-    raw = client.chat.completions.with_raw_response.create(
-        model="local", messages=[{"role": "user", "content": prompt}],
-    )
-    report = raw.http_response.extensions["tn"]
-    text = raw.parse().choices[0].message.content
-    if not text.isalpha():
-        raise ValueError("Expected a single color word")
+reply = client.chat.completions.create(
+    model="tn-llama",
+    messages=[{"role": "user", "content": "What color is the sample? Answer in one word."}],
+)
+text = reply.choices[0].message.content
 ```
 
-The model calls `decrypt_value` to read `field_001`. TN-Llama checks the destination and the requested group before giving the model the color. TN-Llama signs and encrypts its [report](docs/wire/report.json). The report carries the sample's policy and a reference to its source. The client verifies both, checks the signer and matches the report to this request using a signed digest. The application checks the answer's format separately.
+TN-Llama checks the sample's policy before the model reads the color. It returns a [signed, encrypted report](docs/wire/report.json) with the source reference and policy. The client verifies the report and matches it to the question.
 
-The ciphertext excerpts show the input, the model's report and the policy on that report. The last line shows the text after verification.
+`text` holds the answer for display. TN keeps the verified report on the same reply as `reply.tn`. Use `reply.tn.forward()` to send the original signed bytes to an authorized application.
+
+The example separately checks that the model answered `blue`. It prints the last 48 Base64 characters of each ciphertext and the answer.
 
 ```text
-field_001.ciphertext ACDvYm3DJDIJwCwYk+YxBHr8sh71uQRrcRLj6qFJWTfdmQ==
-default.ciphertext 5xt1tjLLaEOMFU6sNk919s/pYm7fruV4WcVG4VpfaUUBBT8=
-tn.agents.ciphertext LSyF0ix2HZzzvMta9yA3aPSmtwqKElg/S+OcSCXSxDgFlaGm
+Encrypted input ACAWaKvPKH5HGH0GoOJRocbBp6rJo6Z/JkFhiZ/9tbPFDw==
+Encrypted report cErn+XOly5uf5iSIQyUmo5KfIAfPI++iYzyQ/AMI+HCn6So=
+Encrypted policy y6EEc9TDNzA8SHZoRjY2r/FXJy6GlKqdTQZBuqy7tyuwohvW
 Report text blue
 ```
 
-To pass the signed report and its policy to another authorized application, send `report.forward()`.
-
-[Run the local example](tn-llama/README.md#local-example) · [Chat Completions and Responses](tn-llama/README.md#chat-completions-and-responses)
+[Install the client](tn-llama/README.md#local-example) · [Responses API](tn-llama/README.md#chat-completions-and-responses) · [Server configuration](tn-llama/README.md#cpu-server)
 
 ## Policies on tables
 
-Each adapter applies a policy to a table operation. The examples select a signed policy [locally or through Unity Catalog](examples/keys.md#policy-selection), which identifies the active version for each table. TN embeds [Open Policy Agent](INTEGRATIONS.md) so an adapter can evaluate rules locally and act on the result.
+A table can have a policy on the fields used to select rows. Each example can [select the policy locally or ask Unity Catalog](examples/keys.md#policy-selection) which version applies to the table. The examples simulate the catalog locally by default. TN applies the selected policy to the query or write.
 
 | Example | Policy | Result |
 | --- | --- | --- |
-| [Polars](examples/polars.md) | The field used to select rows is confidential. | The adapter returns `2` internally and withholds the public result because it would reveal which row the filter selected. |
+| [Polars](examples/polars.md) | The field used to select rows is confidential. | Polars computes an internal sum of `2`. TN-Polars withholds the public result because it would reveal which row the filter selected. |
 | [DuckDB](examples/duckdb.md) | Publish a sum only for a series with enough rows. | Series A totals `5` across two rows. Raising the minimum to three rows removes it from the SQL result. |
 | [PostgreSQL](examples/postgres.md) | Storage requires its own permission. | Permission to calculate leaves the table empty. An authorized insert stores the encrypted message once, even after a retry. |
 
-[Protocol](docs/protocol.md) · [Rust library](https://github.com/cyaxios/tn-proto/tree/v2026.12.31/tn-proto/rust-sdk) · [Integration checks](INTEGRATIONS.md) · [Build instructions](docs/release.md) · [License](tn-proto/LICENSE)
+[Protocol](docs/protocol.md) · [Rust library](https://github.com/cyaxios/tn-proto/tree/v2026.12.31/tn-proto/rust-sdk) · [Policy checks with Open Policy Agent](INTEGRATIONS.md) · [Build instructions](docs/release.md) · [License](tn-proto/LICENSE)

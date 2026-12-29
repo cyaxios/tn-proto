@@ -13,7 +13,7 @@ Start with [installation](docs/install.md), [signed messages](docs/protocol.md) 
 - Check each plaintext handoff at the adapter before the call. Use independently reviewed rules for the actual purpose, destination, operation and fields. Stop on missing permission or unsupported actions. Test that refusal leaves the destination untouched.
 - Run `python -m tn.review --json src/` on generated Python. Add `--sink partner.export` for application-specific calls. Review findings and follow calls across files manually.
 
-Use the adapter for the actual operation. Use `tn_duckdb.connect` for signed SQL aggregates, `tn_catalog.polars.load_frames` and `release_tn` for signed Polars data, and `tn_llama_client.openai` for model reports. Let the adapter enforce policy before extracting ordinary rows or text. Use `OpaEvaluator.require` with the exact ordered actions and parameters for a new integration. The adapter must perform those actions.
+Use the adapter for the actual operation. Use `tn_duckdb.connect` for signed SQL aggregates, `tn_catalog.polars.load_frames` and `release_tn` for signed Polars data, and `tn_llama_client.openai` for model reports. Use `reply = client.chat.completions.create(...)` or `reply = client.responses.create(...)` with the TN-Llama client. Keep `reply.tn` for governed use. Forward the signed bytes with `reply.tn.forward()` to an authorized recipient. The text alone carries no policy. Use `OpaEvaluator.require` with the exact ordered actions and parameters for a new integration. The adapter must perform those actions.
 
 ## Examples
 

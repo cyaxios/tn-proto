@@ -6,6 +6,7 @@ import httpx
 import openai
 
 from ._openai_transport import AsyncTransport, Binding, SyncTransport
+from ._replies import AsyncClient, Client
 from .clients import NativeOutputReader
 
 
@@ -37,7 +38,7 @@ def OpenAI(
 ) -> openai.OpenAI:
     """Bind an OpenAI client to the reader's source, model use and destination."""
     transport = SyncTransport(_binding(base_url, api_key, model, reader))
-    return openai.OpenAI(
+    return Client(
         base_url="https://tn.invalid/v1", api_key="local", timeout=timeout, max_retries=0,
         http_client=httpx.Client(transport=transport, trust_env=False, follow_redirects=False),
     )
@@ -49,7 +50,7 @@ def AsyncOpenAI(
 ) -> openai.AsyncOpenAI:
     """Bind an asynchronous OpenAI client to the same TN admission path."""
     transport = AsyncTransport(_binding(base_url, api_key, model, reader))
-    return openai.AsyncOpenAI(
+    return AsyncClient(
         base_url="https://tn.invalid/v1", api_key="local", timeout=timeout, max_retries=0,
         http_client=httpx.AsyncClient(transport=transport, trust_env=False, follow_redirects=False),
     )
